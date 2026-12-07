@@ -6,7 +6,9 @@ from daphne.bluesky import (
     contains_bluesky_link,
     extract_bluesky_link,
     extract_media_from_embed,
+    fetch_post_thread,
     handle_bluesky_links,
+    resolve_handle,
 )
 
 
@@ -213,6 +215,32 @@ class TestBlueskyFailureReporting(unittest.IsolatedAsyncioTestCase):
             await handle_bluesky_links(update, context)
         react.assert_awaited_once()
         update.message.delete.assert_not_called()
+
+    async def test_resolve_handle_null_json_returns_none(self):
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = None
+        client = AsyncMock()
+        client.get = AsyncMock(return_value=resp)
+        cm = MagicMock()
+        cm.__aenter__ = AsyncMock(return_value=client)
+        cm.__aexit__ = AsyncMock(return_value=False)
+        with patch("daphne.bluesky.httpx2.AsyncClient", return_value=cm):
+            self.assertIsNone(await resolve_handle("alice.bsky.social"))
+
+    async def test_fetch_post_thread_null_json_or_unexpected_error_returns_none(self):
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = None
+        client = AsyncMock()
+        client.get = AsyncMock(return_value=resp)
+        cm = MagicMock()
+        cm.__aenter__ = AsyncMock(return_value=client)
+        cm.__aexit__ = AsyncMock(return_value=False)
+        with patch("daphne.bluesky.httpx2.AsyncClient", return_value=cm):
+            self.assertIsNone(await fetch_post_thread("did:plc:x", "123"))
+
+        client.get = AsyncMock(side_effect=TypeError("unexpected"))
+        with patch("daphne.bluesky.httpx2.AsyncClient", return_value=cm):
+            self.assertIsNone(await fetch_post_thread("did:plc:x", "123"))
 
 
 class TestBlueskyStageReplies(unittest.IsolatedAsyncioTestCase):

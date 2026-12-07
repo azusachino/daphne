@@ -69,7 +69,7 @@ async def resolve_handle(handle: str) -> str | None:
                     handle,
                     resp.status_code,
                 )
-    except httpx2.HTTPError, ValueError:
+    except Exception:
         logger.exception("Error resolving Bluesky handle %s", handle)
     return None
 
@@ -87,7 +87,7 @@ async def fetch_post_thread(did: str, post_id: str) -> dict | None:
                 logger.warning(
                     "Bluesky getPostThread failed for %s: %s", uri, resp.status_code
                 )
-    except httpx2.HTTPError, ValueError:
+    except Exception:
         logger.exception("Error fetching Bluesky thread %s", uri)
     return None
 

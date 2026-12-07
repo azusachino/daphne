@@ -116,7 +116,7 @@ class RbacService:
                 data = tomllib.load(f)
             logger.info(f"RBAC configuration loaded from {path}")
             return cls(data)
-        except (OSError, tomllib.TOMLDecodeError) as e:
+        except (OSError, ValueError) as e:
             logger.error(
                 f"Failed to load RBAC configuration from {path}: {e}. Falling back to default configuration."
             )
