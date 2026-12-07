@@ -1,11 +1,11 @@
 import re
 import os
-import httpx
+import httpx2
 import tempfile
 import logging
 from daphne.tg import TelegramContext, TelegramUpdate, failure_reason
 
-from daphne.messages import PARSE_MODE_HTML, sender_attribution
+from daphne.messages import sender_attribution
 from daphne.twitter import try_delete_message
 from daphne.downloader import probe_video_dimensions, format_video_caption
 from daphne.media_http import MediaTooLarge, stream_media
@@ -67,7 +67,7 @@ async def handle_tiktok_links(update: TelegramUpdate, context: TelegramContext) 
     video = None  # set once TikWM data is priced; a failure past that point cards
     try:
         logger.info("TikTok handler: querying TikWM API for URL: %s", url)
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             resp = await client.get(
                 api_url, params={"url": url}, headers=headers, timeout=15.0
             )
@@ -177,7 +177,6 @@ async def handle_tiktok_links(update: TelegramUpdate, context: TelegramContext) 
                                 "chat_id": chat_id,
                                 "supports_streaming": True,
                                 "caption": caption,
-                                "parse_mode": PARSE_MODE_HTML,
                             }
                             if width is not None:
                                 kwargs["width"] = width

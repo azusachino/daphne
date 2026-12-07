@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import httpx
+import httpx2
 
 from daphne import bilibili
 from daphne.bilibili import (
@@ -78,8 +78,8 @@ PLAYURL = {
 URL = "https://www.bilibili.com/video/BV1aMEj62EdA"
 
 
-def _json(payload: dict) -> httpx.Response:
-    return httpx.Response(200, json=payload)
+def _json(payload: dict) -> httpx2.Response:
+    return httpx2.Response(200, json=payload)
 
 
 class FakeBilibili:
@@ -105,13 +105,13 @@ class FakeBilibili:
         self.ticket_body = ticket_body if ticket_body is not None else TICKET
         self.order = []
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path
         self.calls[path] += 1
         self.order.append(request.url.host)
         if path == "/x/frontend/finger/spi":
             if self.spi_status != 200:
-                return httpx.Response(self.spi_status)
+                return httpx2.Response(self.spi_status)
             return _json(SPI)
         if path == "/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket":
             return _json(self.ticket_body)
@@ -120,21 +120,21 @@ class FakeBilibili:
             if self.view_statuses:
                 status = self.view_statuses.pop(0)
                 if status != 200:
-                    return httpx.Response(status)
+                    return httpx2.Response(status)
             return _json(self.view_body)
         if path == "/x/player/playurl":
             self.playurl_requests.append(request)
             return _json(self.playurl_body)
         if path == "/v.m4s" and "v" in self.media:
-            return httpx.Response(200, content=self.media["v"])
+            return httpx2.Response(200, content=self.media["v"])
         if path == "/a.m4s" and "a" in self.media:
-            return httpx.Response(200, content=self.media["a"])
-        return httpx.Response(404)
+            return httpx2.Response(200, content=self.media["a"])
+        return httpx2.Response(404)
 
-    def client(self) -> httpx.Client:
-        return httpx.Client(transport=httpx.MockTransport(self))
+    def client(self) -> httpx2.Client:
+        return httpx2.Client(transport=httpx2.MockTransport(self))
 
-    def cookies_of(self, request: httpx.Request) -> str:
+    def cookies_of(self, request: httpx2.Request) -> str:
         return request.headers.get("cookie", "")
 
 
@@ -181,19 +181,19 @@ class TestIdentity(BilibiliTestCase):
         def handler(request):
             if request.url.host == "b23.tv":
                 fake.order.append("b23.tv")
-                return httpx.Response(302, headers={"location": URL})
+                return httpx2.Response(302, headers={"location": URL})
             return fake(request)
 
-        client = httpx.Client(transport=httpx.MockTransport(handler))
+        client = httpx2.Client(transport=httpx2.MockTransport(handler))
         media = resolve_media("https://b23.tv/abc123", client=client)
         self.assertEqual(fake.order[0], "b23.tv")
         self.assertEqual(media.canonical_url, URL)
         self.assertEqual(fake.calls["/x/web-interface/view"], 1)
 
     def test_b23_short_link_to_non_bilibili_host_is_refused(self):
-        client = httpx.Client(
-            transport=httpx.MockTransport(
-                lambda request: httpx.Response(
+        client = httpx2.Client(
+            transport=httpx2.MockTransport(
+                lambda request: httpx2.Response(
                     302, headers={"location": "https://evil.example/video"}
                 )
             )
@@ -373,7 +373,7 @@ class TestReasonVocabulary(unittest.TestCase):
         self.assertIs(reason_for(UnsupportedError("x")), Reason.AUTH_REQUIRED)
         self.assertIs(reason_for(BilibiliError("x")), Reason.EXTRACTOR_FAILED)
         self.assertIs(reason_for(NeedsExpansionError("x")), Reason.EXTRACTOR_FAILED)
-        self.assertIs(reason_for(httpx.ConnectError("x")), Reason.NETWORK)
+        self.assertIs(reason_for(httpx2.ConnectError("x")), Reason.NETWORK)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
@@ -594,11 +594,11 @@ class TestLimitsAndCacheRules(BilibiliTestCase):
     def test_send_forwards_query_params_on_post(self):
         seen: list[tuple[str, dict[str, str]]] = []
 
-        def handler(req: httpx.Request) -> httpx.Response:
+        def handler(req: httpx2.Request) -> httpx2.Response:
             seen.append((req.method, dict(req.url.params)))
-            return httpx.Response(200, json={"code": 0})
+            return httpx2.Response(200, json={"code": 0})
 
-        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with httpx2.Client(transport=httpx2.MockTransport(handler)) as client:
             req = bilibili.Request(
                 method="POST",
                 url="https://api.bilibili.com/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket",

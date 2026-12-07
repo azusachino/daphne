@@ -7,8 +7,6 @@ from typing import Optional
 from matcha import Reason
 
 
-PARSE_MODE_HTML = "HTML"
-
 # Pixiv artworks especially can carry a dozen+ tags; past this count, collapse
 # them into a tap-to-expand blockquote instead of a wall of hashtags.
 TAGS_EXPANDABLE_THRESHOLD = 6
@@ -73,7 +71,7 @@ def bot_version() -> str:
     try:
         return version("daphne")
     except PackageNotFoundError:
-        return "0.5.1"
+        return "0.6.1"
 
 
 def sender_attribution(user) -> Optional[str]:

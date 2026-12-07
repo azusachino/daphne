@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import httpx
+import httpx2
 
 from daphne.doh import check_public_url
 from daphne.downloader import run_tool
@@ -13,9 +13,9 @@ class TestDoHPreflight(unittest.TestCase):
         def response(request):
             seen.append(request)
             values = a if request.url.params["type"] == "A" else aaaa
-            return httpx.Response(200, json={"Status": 0, "Answer": values})
+            return httpx2.Response(200, json={"Status": 0, "Answer": values})
 
-        return httpx.Client(transport=httpx.MockTransport(response))
+        return httpx2.Client(transport=httpx2.MockTransport(response))
 
     def test_public_answers_send_only_hostname(self):
         seen = []
@@ -24,7 +24,7 @@ class TestDoHPreflight(unittest.TestCase):
             [{"type": 28, "data": "2606:4700:4700::1111"}],
             seen,
         )
-        with patch("daphne.doh.httpx.Client", return_value=client):
+        with patch("daphne.doh.httpx2.Client", return_value=client):
             check_public_url("https://example.com/private-path?secret=hidden")
         self.assertEqual(len(seen), 2)
         self.assertTrue(
@@ -37,18 +37,18 @@ class TestDoHPreflight(unittest.TestCase):
         client = self._client(
             [{"type": 1, "data": "8.8.8.8"}], [{"type": 28, "data": "::1"}], seen
         )
-        with patch("daphne.doh.httpx.Client", return_value=client):
+        with patch("daphne.doh.httpx2.Client", return_value=client):
             with self.assertRaises(ValueError):
                 check_public_url("https://example.com/post")
 
     def test_empty_or_failed_dns_is_rejected(self):
         for a, aaaa in (([], []), ([{"type": 1, "data": "not-an-ip"}], [])):
             client = self._client(a, aaaa, [])
-            with patch("daphne.doh.httpx.Client", return_value=client):
+            with patch("daphne.doh.httpx2.Client", return_value=client):
                 with self.assertRaises(ValueError):
                     check_public_url("https://example.com/post")
         with patch(
-            "daphne.doh.httpx.Client", side_effect=httpx.ConnectError("offline")
+            "daphne.doh.httpx2.Client", side_effect=httpx2.ConnectError("offline")
         ):
             with self.assertRaises(ValueError):
                 check_public_url("https://example.com/post")

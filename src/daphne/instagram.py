@@ -1,7 +1,7 @@
 import asyncio
 import re
 import os
-import httpx
+import httpx2
 import tempfile
 import logging
 from aiogram.exceptions import TelegramBadRequest
@@ -9,7 +9,7 @@ from aiogram.types import FSInputFile, InputMediaVideo
 
 from daphne.tg import TelegramContext, TelegramUpdate
 
-from daphne.messages import HtmlMessage, PARSE_MODE_HTML, author_tag, sender_attribution
+from daphne.messages import HtmlMessage, author_tag, sender_attribution
 from daphne.twitter import send_photos, try_delete_message
 from daphne.downloader import probe_video_dimensions
 from daphne.media_http import MediaTooLarge, stream_media
@@ -62,7 +62,7 @@ async def send_carousel_media(bot, chat_id, videos, caption, update, photos=()):
 
     with tempfile.TemporaryDirectory() as directory:
         paths = []
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             for index, video in enumerate(videos):
                 path = os.path.join(directory, f"{index}.mp4")
                 try:
@@ -87,7 +87,6 @@ async def send_carousel_media(bot, chat_id, videos, caption, update, photos=()):
                     InputMediaVideo(
                         media=FSInputFile(path),
                         caption=batch_caption if i == 0 else None,
-                        parse_mode=PARSE_MODE_HTML if i == 0 else None,
                         supports_streaming=True,
                     )
                     for i, path in enumerate(batch)
@@ -103,14 +102,13 @@ async def send_carousel_media(bot, chat_id, videos, caption, update, photos=()):
                     chat_id=chat_id,
                     video=FSInputFile(path),
                     caption=batch_caption if i == 0 else None,
-                    parse_mode=PARSE_MODE_HTML,
                     supports_streaming=True,
                 )
                 await _charge_preview(update)
         # Photos go out last: a transport failure before this point leaves
         # them unsent, which is what the failure note promises.
         if photos:
-            await send_photos(bot, chat_id, photos, caption, PARSE_MODE_HTML)
+            await send_photos(bot, chat_id, photos, caption)
 
 
 async def handle_instagram_links(
@@ -253,7 +251,7 @@ async def handle_instagram_links(
             # card-able item cards the whole video set -- a half-delivered group
             # is worse than a card -- and the card already says why. Photos are
             # not preview-gated by design.
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 priced = [
                     from_metadata(
                         item_url,
@@ -276,9 +274,7 @@ async def handle_instagram_links(
                     # The gate rendered the card for this item. Deliver the
                     # photos, keep the original message, and stop.
                     if photos:
-                        await send_photos(
-                            context.bot, chat_id, photos, caption, PARSE_MODE_HTML
-                        )
+                        await send_photos(context.bot, chat_id, photos, caption)
                     return
             user_id = update.effective_user.id if update.effective_user else 0
             async with download_slot(user_id):
@@ -300,9 +296,7 @@ async def handle_instagram_links(
                     from daphne.bot import _size_reason, send_video_card
 
                     if photos:
-                        await send_photos(
-                            context.bot, chat_id, photos, caption, PARSE_MODE_HTML
-                        )
+                        await send_photos(context.bot, chat_id, photos, caption)
                     await send_video_card(
                         update,
                         too_large.video,
@@ -345,7 +339,6 @@ async def handle_instagram_links(
                     chat_id,
                     photo_urls,
                     caption,
-                    parse_mode=PARSE_MODE_HTML,
                 )
     else:
         # Video/Reel post
@@ -370,7 +363,7 @@ async def handle_instagram_links(
             # Price the direct file before downloading it: a HEAD gives the byte
             # size when the CDN states one, and the delivery gate decides
             # upload-or-card without a single media byte fetched.
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 size = await content_length(
                     client,
                     video_url,
@@ -411,7 +404,7 @@ async def handle_instagram_links(
 
                     user_id = update.effective_user.id if update.effective_user else 0
                     async with download_slot(user_id):
-                        async with httpx.AsyncClient() as client:
+                        async with httpx2.AsyncClient() as client:
                             with open(video_path, "wb") as f:
                                 # Already verified public by the pricing HEAD.
                                 await stream_media(
@@ -467,7 +460,6 @@ async def handle_instagram_links(
                     "chat_id": chat_id,
                     "supports_streaming": True,
                     "caption": caption,
-                    "parse_mode": PARSE_MODE_HTML,
                 }
                 if width is not None:
                     kwargs["width"] = width

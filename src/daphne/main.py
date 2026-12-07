@@ -13,7 +13,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("daphne.main")
 install_redaction()
-logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpx2").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 ENV_BOT_TOKEN = "DAPHNE_BOT_TOKEN"

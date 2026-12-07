@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+import httpx2
 from aiogram import Bot
 from aiogram.types import Chat, Message, Update, User
 
@@ -12,14 +12,14 @@ from daphne.tg import TelegramMessage, build_bot, failure_reason, send_image_gro
 
 class TestFailureReason(unittest.TestCase):
     def test_names_status_and_hides_request_urls(self):
-        request = httpx.Request("GET", "https://example.invalid/token-in-path")
-        status = httpx.HTTPStatusError(
+        request = httpx2.Request("GET", "https://example.invalid/token-in-path")
+        status = httpx2.HTTPStatusError(
             "bad gateway",
             request=request,
-            response=httpx.Response(502, request=request),
+            response=httpx2.Response(502, request=request),
         )
         self.assertEqual(failure_reason(status), "HTTP 502")
-        self.assertEqual(failure_reason(httpx.ConnectError("refused")), "ConnectError")
+        self.assertEqual(failure_reason(httpx2.ConnectError("refused")), "ConnectError")
         self.assertEqual(
             failure_reason(ValueError("Pixiv returned an invalid image URL")),
             "ValueError: Pixiv returned an invalid image URL",
@@ -36,7 +36,7 @@ class TestTelegramBoundary(unittest.IsolatedAsyncioTestCase):
             (b"x" * 10_000_001, "large1.jpg"),
             (b"x" * 10_000_001, "large2.jpg"),
         ]
-        await send_image_groups(bot, 1, images, "caption", "HTML")
+        await send_image_groups(bot, 1, images, "caption")
         first, second = [
             call.kwargs["media"] for call in bot.send_media_group.await_args_list
         ]
@@ -137,16 +137,12 @@ class TestSpoilerDelivery(unittest.IsolatedAsyncioTestCase):
         bot = MagicMock()
         bot.send_photo = AsyncMock()
         bot.send_document = AsyncMock()
-        await send_photo_or_document(
-            bot, 1, b"img", "a.jpg", "cap", "HTML", has_spoiler=True
-        )
+        await send_photo_or_document(bot, 1, b"img", "a.jpg", "cap", has_spoiler=True)
         self.assertTrue(bot.send_photo.await_args.kwargs["has_spoiler"])
         bot.send_document.assert_not_awaited()
 
         bot.send_photo = AsyncMock(side_effect=Exception("dimensions"))
-        await send_photo_or_document(
-            bot, 1, b"img", "a.jpg", "cap", "HTML", has_spoiler=True
-        )
+        await send_photo_or_document(bot, 1, b"img", "a.jpg", "cap", has_spoiler=True)
         bot.send_document.assert_awaited_once()
         self.assertNotIn("has_spoiler", bot.send_document.await_args.kwargs)
 
@@ -162,7 +158,7 @@ class TestSpoilerDelivery(unittest.IsolatedAsyncioTestCase):
             (b"c" * 10_000_001, "3.png"),
             (b"d" * 10_000_001, "4.png"),
         ]
-        await send_image_groups(bot, 1, images, "caption", "HTML", has_spoiler=True)
+        await send_image_groups(bot, 1, images, "caption", has_spoiler=True)
         self.assertEqual(bot.send_media_group.await_count, 2)
         photo_media = bot.send_media_group.await_args_list[0].kwargs["media"]
         doc_media = bot.send_media_group.await_args_list[1].kwargs["media"]

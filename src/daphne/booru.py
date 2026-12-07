@@ -13,10 +13,10 @@ import tempfile
 from typing import Optional
 from urllib.parse import unquote, urlsplit
 
-import httpx
+import httpx2
 
 from daphne.gallery import MEDIA_GROUP_LIMIT, download_gallery
-from daphne.messages import HtmlMessage, sender_attribution
+from daphne.messages import HtmlMessage, bot_version, sender_attribution
 from daphne.tg import (
     TelegramContext,
     TelegramUpdate,
@@ -27,7 +27,6 @@ from daphne.twitter import try_delete_message
 
 logger = logging.getLogger(__name__)
 
-PARSE_MODE_HTML = "HTML"
 # Telegram refuses photos over 10 MB inside a media group, so larger files go as documents.
 PHOTO_LIMIT_BYTES = 10_000_000
 
@@ -63,14 +62,14 @@ DIRECT_POST_RE = re.compile(
     r"https?://(konachan\.net)/post/show/(\d+)(?![\w/])", re.IGNORECASE
 )
 DIRECT_IMAGE_LIMIT_BYTES = 50 * 1024 * 1024
-USER_AGENT = "daphne/0.5.1"
+USER_AGENT = f"daphne/{bot_version()}"
 
 
 def _direct_moebooru_images(
-    site: str, post_id: str, client: Optional[httpx.Client] = None
+    site: str, post_id: str, client: Optional[httpx2.Client] = None
 ) -> tuple[list[tuple[bytes, str]], bool]:
     owned = client is None
-    client = client or httpx.Client(
+    client = client or httpx2.Client(
         headers={"User-Agent": USER_AGENT}, timeout=30.0, follow_redirects=False
     )
     try:
@@ -153,7 +152,6 @@ async def handle_booru_links(update: TelegramUpdate, context: TelegramContext) -
                 "This booru post could not be downloaded. Your original link was kept."
             )
             .render(),
-            parse_mode=PARSE_MODE_HTML,
         )
         return
 
@@ -167,7 +165,6 @@ async def handle_booru_links(update: TelegramUpdate, context: TelegramContext) -
             chat_id,
             images,
             caption,
-            PARSE_MODE_HTML,
             has_spoiler=has_spoiler,
         )
     except Exception as exc:

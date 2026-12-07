@@ -193,14 +193,14 @@ class TestBooruFallbacks(unittest.IsolatedAsyncioTestCase):
 
 class TestKonachanNet(unittest.TestCase):
     def _client(self, posts, image=b"img", image_url=None):
-        import httpx as _httpx
+        import httpx2 as _httpx2
 
         def handler(request):
             if request.url.path == "/post.json":
-                return _httpx.Response(200, json=posts)
-            return _httpx.Response(200, content=image)
+                return _httpx2.Response(200, json=posts)
+            return _httpx2.Response(200, content=image)
 
-        return _httpx.Client(transport=_httpx.MockTransport(handler))
+        return _httpx2.Client(transport=_httpx2.MockTransport(handler))
 
     def test_single_post_is_fetched_from_the_site_api(self):
         posts = [

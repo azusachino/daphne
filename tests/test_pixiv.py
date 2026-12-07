@@ -107,7 +107,7 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get = AsyncMock(side_effect=[pixiv_response])
 
-        with patch("daphne.pixiv.httpx.AsyncClient", return_value=client):
+        with patch("daphne.pixiv.httpx2.AsyncClient", return_value=client):
             client.__aenter__ = AsyncMock(return_value=client)
             client.__aexit__ = AsyncMock(return_value=None)
             info = await fetch_artwork_info("123")
@@ -126,7 +126,7 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get = AsyncMock(side_effect=[failed, failed, success])
 
-        with patch("daphne.pixiv.httpx.AsyncClient", return_value=client):
+        with patch("daphne.pixiv.httpx2.AsyncClient", return_value=client):
             client.__aenter__ = AsyncMock(return_value=client)
             client.__aexit__ = AsyncMock(return_value=None)
             content, url = await fetch_pixiv_image(
@@ -142,7 +142,7 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get = AsyncMock(side_effect=[failed, failed, failed, failed, success])
 
-        with patch("daphne.pixiv.httpx.AsyncClient", return_value=client):
+        with patch("daphne.pixiv.httpx2.AsyncClient", return_value=client):
             client.__aenter__ = AsyncMock(return_value=client)
             client.__aexit__ = AsyncMock(return_value=None)
             content, url = await fetch_pixiv_image(
@@ -163,7 +163,7 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get = AsyncMock(side_effect=[failed, failed, failed, success])
 
-        with patch("daphne.pixiv.httpx.AsyncClient", return_value=client):
+        with patch("daphne.pixiv.httpx2.AsyncClient", return_value=client):
             client.__aenter__ = AsyncMock(return_value=client)
             client.__aexit__ = AsyncMock(return_value=None)
             content, url = await fetch_pixiv_image(
@@ -202,7 +202,7 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get = AsyncMock(side_effect=[pixiv_response])
 
-        with patch("daphne.pixiv.httpx.AsyncClient", return_value=client):
+        with patch("daphne.pixiv.httpx2.AsyncClient", return_value=client):
             client.__aenter__ = AsyncMock(return_value=client)
             client.__aexit__ = AsyncMock(return_value=None)
             info = await fetch_artwork_info("149428101")

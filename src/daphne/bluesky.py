@@ -1,10 +1,10 @@
 import re
 import logging
-import httpx
+import httpx2
 from typing import Optional, Tuple, List
 from daphne.tg import TelegramContext, TelegramUpdate, failure_reason
 
-from daphne.messages import HtmlMessage, PARSE_MODE_HTML, sender_attribution
+from daphne.messages import HtmlMessage, sender_attribution
 from daphne.twitter import extract_hashtags, send_photos, try_delete_message
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,6 @@ async def _report_failure(message, context, chat_id, sender, stage: str) -> None
         await context.bot.send_message(
             chat_id=chat_id,
             text=HtmlMessage(sender=sender).text(text).render(),
-            parse_mode=PARSE_MODE_HTML,
         )
     except Exception as exc:
         logger.warning(
@@ -59,7 +58,7 @@ async def resolve_handle(handle: str) -> Optional[str]:
     url = f"{PUBLIC_API_BASE}/com.atproto.identity.resolveHandle"
     params = {"handle": handle}
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             resp = await client.get(url, params=params, timeout=10.0)
             if resp.status_code == 200:
                 data = resp.json()
@@ -80,7 +79,7 @@ async def fetch_post_thread(did: str, post_id: str) -> Optional[dict]:
     url = f"{PUBLIC_API_BASE}/app.bsky.feed.getPostThread"
     params = {"uri": uri}
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             resp = await client.get(url, params=params, timeout=10.0)
             if resp.status_code == 200:
                 return resp.json()
@@ -209,7 +208,6 @@ async def handle_bluesky_links(
                     chat_id,
                     photo_urls,
                     caption,
-                    parse_mode=PARSE_MODE_HTML,
                 )
         except Exception as exc:
             logger.warning("Bluesky photo send failed: %s", failure_reason(exc))

@@ -1,5 +1,5 @@
 import re
-import httpx
+import httpx2
 import logging
 import io
 from urllib.parse import urlsplit
@@ -19,7 +19,6 @@ from daphne.config import upload_cap_bytes
 from daphne.media_http import stream_media
 from daphne.messages import (
     HtmlMessage,
-    PARSE_MODE_HTML,
     author_tag,
     sender_attribution,
 )
@@ -133,7 +132,7 @@ async def download_bytes(url: str, limit: int = 50_000_000) -> bytes:
     Downloads media bytes from URL using a standard browser user agent.
     """
     headers = {"User-Agent": USER_AGENT}
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         buffer = io.BytesIO()
         await stream_media(
             client,
@@ -146,13 +145,9 @@ async def download_bytes(url: str, limit: int = 50_000_000) -> bytes:
         return buffer.getvalue()
 
 
-async def send_photo_helper(
-    bot, chat_id: int, url: str, caption: str, parse_mode: str
-) -> None:
+async def send_photo_helper(bot, chat_id: int, url: str, caption: str) -> None:
     try:
-        await bot.send_photo(
-            chat_id=chat_id, photo=url, caption=caption, parse_mode=parse_mode
-        )
+        await bot.send_photo(chat_id=chat_id, photo=url, caption=caption)
     except Exception as e:
         logger.warning(
             f"Failed to send photo by URL {url}: {e}. Retrying by downloading bytes..."
@@ -163,12 +158,9 @@ async def send_photo_helper(
                 chat_id=chat_id,
                 document=image_input(img_bytes, "photo.jpg"),
                 caption=caption,
-                parse_mode=parse_mode,
             )
         else:
-            await send_photo_or_document(
-                bot, chat_id, img_bytes, "photo.jpg", caption, parse_mode
-            )
+            await send_photo_or_document(bot, chat_id, img_bytes, "photo.jpg", caption)
 
 
 async def send_video_helper(
@@ -176,7 +168,6 @@ async def send_video_helper(
     chat_id: int,
     url: str,
     caption: str,
-    parse_mode: str,
     width: int | None = None,
     height: int | None = None,
     duration: int | None = None,
@@ -192,7 +183,6 @@ async def send_video_helper(
             chat_id=chat_id,
             video=url,
             caption=caption,
-            parse_mode=parse_mode,
             **video_kwargs,
         )
     except Exception as e:
@@ -206,18 +196,13 @@ async def send_video_helper(
             chat_id=chat_id,
             video=bio,
             caption=caption,
-            parse_mode=parse_mode,
             **video_kwargs,
         )
 
 
-async def send_animation_helper(
-    bot, chat_id: int, url: str, caption: str, parse_mode: str
-) -> None:
+async def send_animation_helper(bot, chat_id: int, url: str, caption: str) -> None:
     try:
-        await bot.send_animation(
-            chat_id=chat_id, animation=url, caption=caption, parse_mode=parse_mode
-        )
+        await bot.send_animation(chat_id=chat_id, animation=url, caption=caption)
     except Exception as e:
         logger.warning(
             f"Failed to send animation by URL {url}: {e}. Retrying by downloading bytes..."
@@ -225,21 +210,17 @@ async def send_animation_helper(
         gif_bytes = await download_bytes(url, upload_cap_bytes())
         bio = io.BytesIO(gif_bytes)
         bio.name = "animation.gif"
-        await bot.send_animation(
-            chat_id=chat_id, animation=bio, caption=caption, parse_mode=parse_mode
-        )
+        await bot.send_animation(chat_id=chat_id, animation=bio, caption=caption)
 
 
 async def send_media_group_helper(
-    bot, chat_id: int, urls: list[str], caption: str, parse_mode: str
+    bot, chat_id: int, urls: list[str], caption: str
 ) -> None:
     try:
         media = []
         for i, url in enumerate(urls):
             if i == 0:
-                media.append(
-                    InputMediaPhoto(media=url, caption=caption, parse_mode=parse_mode)
-                )
+                media.append(InputMediaPhoto(media=url, caption=caption))
             else:
                 media.append(InputMediaPhoto(media=url))
         await bot.send_media_group(chat_id=chat_id, media=media)
@@ -262,7 +243,6 @@ async def send_media_group_helper(
                 InputMediaPhoto(
                     media=image_input(data, name),
                     caption=caption if i == 0 else None,
-                    parse_mode=parse_mode if i == 0 else None,
                 )
                 for i, (data, name) in enumerate(photos)
             ]
@@ -279,7 +259,6 @@ async def send_media_group_helper(
                 data,
                 name,
                 caption if caption_available else None,
-                parse_mode,
             )
             caption_available = False
         if len(oversized) >= 2:
@@ -287,7 +266,6 @@ async def send_media_group_helper(
                 InputMediaDocument(
                     media=image_input(data, name),
                     caption=caption if i == 0 and caption_available else None,
-                    parse_mode=parse_mode if i == 0 and caption_available else None,
                 )
                 for i, (data, name) in enumerate(oversized)
             ]
@@ -301,27 +279,22 @@ async def send_media_group_helper(
                 chat_id=chat_id,
                 document=image_input(data, name),
                 caption=caption if caption_available else None,
-                parse_mode=parse_mode,
             )
             caption_available = False
 
 
-async def send_photos(
-    bot, chat_id: int, urls: list[str], caption: str, parse_mode: str
-) -> bool:
+async def send_photos(bot, chat_id: int, urls: list[str], caption: str) -> bool:
     for start in range(0, len(urls), 10):
         batch = urls[start : start + 10]
         batch_caption = caption if start == 0 else ""
         if len(batch) == 1:
-            await send_photo_helper(bot, chat_id, batch[0], batch_caption, parse_mode)
+            await send_photo_helper(bot, chat_id, batch[0], batch_caption)
         else:
-            await send_media_group_helper(
-                bot, chat_id, batch, batch_caption, parse_mode
-            )
+            await send_media_group_helper(bot, chat_id, batch, batch_caption)
     return bool(urls)
 
 
-async def send_videos(bot, chat_id, urls, caption, parse_mode, video_meta):
+async def send_videos(bot, chat_id, urls, caption, video_meta):
     for start in range(0, len(urls), 10):
         batch = urls[start : start + 10]
         batch_caption = caption if start == 0 else ""
@@ -332,7 +305,6 @@ async def send_videos(bot, chat_id, urls, caption, parse_mode, video_meta):
                     InputMediaVideo(
                         media=source,
                         caption=batch_caption if i == 0 else None,
-                        parse_mode=parse_mode if i == 0 else None,
                         supports_streaming=True,
                         **video_meta.get(url, {}),
                     )
@@ -362,20 +334,19 @@ async def send_videos(bot, chat_id, urls, caption, parse_mode, video_meta):
                 chat_id,
                 url,
                 batch_caption if i == 0 else "",
-                parse_mode,
                 **video_meta.get(url, {}),
             )
     return bool(urls)
 
 
-async def send_gifs(bot, chat_id, urls, caption, parse_mode, video_meta):
+async def send_gifs(bot, chat_id, urls, caption, video_meta):
     mp4s = [url for url in urls if urlsplit(url).path.lower().endswith(".mp4")]
     if len(mp4s) >= 2:
-        await send_videos(bot, chat_id, mp4s, caption, parse_mode, video_meta)
+        await send_videos(bot, chat_id, mp4s, caption, video_meta)
         caption = ""
         urls = [url for url in urls if url not in mp4s]
     for url in urls:
-        await send_animation_helper(bot, chat_id, url, caption, parse_mode)
+        await send_animation_helper(bot, chat_id, url, caption)
         caption = ""
     return bool(mp4s or urls)
 
@@ -595,7 +566,7 @@ async def _handle_twitter_links(
 
     success = False
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             resp = await client.get(api_url, headers=headers, timeout=10.0)
 
         if resp.status_code == 200:
@@ -704,7 +675,6 @@ async def _handle_twitter_links(
                             chat_id,
                             photos_to_send,
                             caption,
-                            PARSE_MODE_HTML,
                         )
                         sent_media = True
 
@@ -713,7 +683,6 @@ async def _handle_twitter_links(
                         chat_id,
                         selected_videos,
                         "" if sent_media else caption,
-                        PARSE_MODE_HTML,
                         video_meta,
                     ):
                         sent_media = True
@@ -722,15 +691,12 @@ async def _handle_twitter_links(
                         chat_id,
                         selected_gifs,
                         "" if sent_media else caption,
-                        PARSE_MODE_HTML,
                         video_meta,
                     ):
                         sent_media = True
 
                     if not sent_media:
-                        await context.bot.send_message(
-                            chat_id=chat_id, text=caption, parse_mode=PARSE_MODE_HTML
-                        )
+                        await context.bot.send_message(chat_id=chat_id, text=caption)
                     success = True
                 elif has_media:
                     caption = build_caption(
@@ -748,7 +714,6 @@ async def _handle_twitter_links(
                             chat_id,
                             photo_urls,
                             caption if caption_available else "",
-                            parse_mode=PARSE_MODE_HTML,
                         )
                         caption_available = False
                         success = True
@@ -757,7 +722,6 @@ async def _handle_twitter_links(
                         chat_id,
                         video_urls,
                         caption if caption_available else "",
-                        PARSE_MODE_HTML,
                         video_meta,
                     ):
                         caption_available = False
@@ -767,7 +731,6 @@ async def _handle_twitter_links(
                         chat_id,
                         gif_urls,
                         caption if caption_available else "",
-                        PARSE_MODE_HTML,
                         video_meta,
                     ):
                         success = True
@@ -783,7 +746,6 @@ async def _handle_twitter_links(
                     await context.bot.send_message(
                         chat_id=chat_id,
                         text=caption,
-                        parse_mode=PARSE_MODE_HTML,
                     )
                     success = True
             else:
@@ -811,7 +773,6 @@ async def _handle_twitter_links(
                 text=HtmlMessage(sender=sender_attribution(update.effective_user))
                 .text(X_RESOLVE_FAILED_TEXT)
                 .render(),
-                parse_mode=PARSE_MODE_HTML,
             )
         except Exception as exc:
             logger.warning("X failure reply could not be sent: %s", failure_reason(exc))

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Optional
 from urllib.parse import urlparse, urlunparse
 
-import httpx
+import httpx2
 from daphne.tg import (
     TelegramContext,
     TelegramUpdate,
@@ -19,7 +19,7 @@ from daphne.tg import (
 
 from daphne.messages import (
     HtmlMessage,
-    PARSE_MODE_HTML,
+    bot_version,
     sender_attribution,
 )
 from daphne.gallery import download_gallery
@@ -37,7 +37,7 @@ PIXIV_UNAVAILABLE_TEXT = (
     "this bot has only when its owner sets one. Your original link was kept."
 )
 PIXIV_REFRESH_TOKEN_ENV = "DAPHNE_PIXIV_REFRESH_TOKEN"
-USER_AGENT = "daphne/0.1.0"
+USER_AGENT = f"daphne/{bot_version()}"
 MAX_PIXIV_IMAGES = 3
 
 
@@ -143,7 +143,7 @@ def _master_pixiv_url(url: str, page: int) -> str:
 
 async def fetch_artwork_info(artwork_id: str) -> Optional[PixivInfo]:
     headers = {"User-Agent": USER_AGENT}
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         try:
             response = await client.get(
                 f"https://www.pixiv.net/ajax/illust/{artwork_id}",
@@ -178,7 +178,7 @@ async def fetch_artwork_info(artwork_id: str) -> Optional[PixivInfo]:
                 page_count=page_count,
                 restricted=bool(body.get("xRestrict")),
             )
-        except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
+        except (httpx2.HTTPError, ValueError, TypeError, AttributeError) as exc:
             logger.warning("Failed to fetch Pixiv metadata for %s: %s", artwork_id, exc)
             return None
 
@@ -191,7 +191,7 @@ async def _fetch_pixiv_candidates(
     artwork_id: str, candidates: list[str]
 ) -> tuple[bytes, str]:
     headers = {"User-Agent": USER_AGENT, "Referer": "https://www.pixiv.net/"}
-    async with httpx.AsyncClient(follow_redirects=True) as client:
+    async with httpx2.AsyncClient(follow_redirects=True) as client:
         for url in candidates:
             parsed = urlparse(url)
             if (
@@ -205,7 +205,7 @@ async def _fetch_pixiv_candidates(
                     if len(response.content) > PIXIV_MAX_IMAGE_BYTES:
                         raise ValueError("Pixiv image exceeds size limit")
                     return response.content, url
-            except httpx.HTTPError as exc:
+            except httpx2.HTTPError as exc:
                 logger.info(
                     "Pixiv image candidate failed (%s): %s", parsed.hostname, exc
                 )
@@ -396,7 +396,6 @@ async def handle_pixiv_links(update: TelegramUpdate, context: TelegramContext) -
         )
         await message.reply_text(
             HtmlMessage(sender=sender).text(text).render(),
-            parse_mode=PARSE_MODE_HTML,
         )
         return
 
@@ -408,7 +407,6 @@ async def handle_pixiv_links(update: TelegramUpdate, context: TelegramContext) -
             chat_id,
             images,
             caption,
-            PARSE_MODE_HTML,
             has_spoiler=restricted,
         )
     except Exception as exc:

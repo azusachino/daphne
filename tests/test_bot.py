@@ -17,7 +17,6 @@ from daphne.config import (
     max_concurrent_downloads,
     max_user_concurrent_downloads,
 )
-from daphne.messages import PARSE_MODE_HTML
 from daphne.rbac import RbacService, get_rbac_config_path
 from daphne.video import Video
 from matcha import Card, MediaInfo, Policy, Reason, StreamPlan
@@ -226,9 +225,7 @@ class TestBotCommands(unittest.IsolatedAsyncioTestCase):
         self.update.message.reply_text.assert_called_once()
         text = self.update.message.reply_text.call_args[0][0]
         self.assertIn("Twitter/X", text)
-        self.assertEqual(
-            self.update.message.reply_text.call_args[1]["parse_mode"], PARSE_MODE_HTML
-        )
+        self.assertNotIn("parse_mode", self.update.message.reply_text.call_args[1])
 
     async def test_start_command_responds(self):
         await start_command(self.update, self.context)

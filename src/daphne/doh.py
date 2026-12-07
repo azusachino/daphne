@@ -7,7 +7,7 @@ preflight does not prevent DNS rebinding or access to private destinations.
 import ipaddress
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 
 DOH_URL = "https://cloudflare-dns.com/dns-query"
 
@@ -45,7 +45,7 @@ def check_public_url(url: str) -> None:
             return
         name = host.encode("idna").decode("ascii")
         addresses = []
-        with httpx.Client(
+        with httpx2.Client(
             timeout=5.0, trust_env=False, follow_redirects=False
         ) as client:
             for record_type in ("A", "AAAA"):
@@ -66,7 +66,7 @@ def check_public_url(url: str) -> None:
         if not addresses or not all(_public_address(value) for value in addresses):
             raise ValueError("Downloader destination is not public")
     except (
-        httpx.HTTPError,
+        httpx2.HTTPError,
         AttributeError,
         KeyError,
         TypeError,
