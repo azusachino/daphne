@@ -407,6 +407,7 @@ class TestPixivRestrictedRouting(unittest.IsolatedAsyncioTestCase):
             await handle_pixiv_links(update, context)
         primary.assert_not_called()
         context.bot.send_photo.assert_awaited_once()
+        self.assertTrue(context.bot.send_photo.await_args.kwargs["has_spoiler"])
         update.message.reply_text.assert_not_called()
 
     async def test_restricted_work_without_a_login_says_so(self):

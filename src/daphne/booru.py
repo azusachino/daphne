@@ -68,7 +68,7 @@ USER_AGENT = "daphne/0.5.1"
 
 def _direct_moebooru_images(
     site: str, post_id: str, client: Optional[httpx.Client] = None
-) -> list[tuple[bytes, str]]:
+) -> tuple[list[tuple[bytes, str]], bool]:
     owned = client is None
     client = client or httpx.Client(
         headers={"User-Agent": USER_AGENT}, timeout=30.0, follow_redirects=False
@@ -78,7 +78,9 @@ def _direct_moebooru_images(
         resp.raise_for_status()
         posts = resp.json()
         if not posts:
-            return []
+            return [], False
+        rating = posts[0].get("rating")
+        has_spoiler = str(rating).lower() in {"q", "e"}
         file_url = str(posts[0].get("file_url") or "")
         if file_url.startswith("//"):
             file_url = "https:" + file_url
@@ -94,13 +96,13 @@ def _direct_moebooru_images(
                     raise ValueError("Moebooru image is larger than the download limit")
                 buf.extend(chunk)
         name = unquote(urlsplit(file_url).path.rsplit("/", 1)[-1])
-        return [(bytes(buf), name)]
+        return [(bytes(buf), name)], has_spoiler
     finally:
         if owned:
             client.close()
 
 
-def _download_images(url: str) -> list[tuple[bytes, str]]:
+def _download_images(url: str) -> tuple[list[tuple[bytes, str]], bool]:
     """Fetch every image of the post with gallery-dl, reading the bytes before the folder goes."""
     direct = DIRECT_POST_RE.fullmatch(url)
     if direct:
@@ -118,7 +120,7 @@ def _download_images(url: str) -> list[tuple[bytes, str]]:
                 continue
             with open(path, "rb") as handle:
                 images.append((handle.read(), path.rsplit("/", 1)[-1]))
-    return images
+    return images, False
 
 
 async def handle_booru_links(update: TelegramUpdate, context: TelegramContext) -> None:
@@ -136,10 +138,12 @@ async def handle_booru_links(update: TelegramUpdate, context: TelegramContext) -
     loop = asyncio.get_running_loop()
     try:
         async with download_slot(user_id):
-            images = await loop.run_in_executor(None, _download_images, url)
+            images, has_spoiler = await loop.run_in_executor(
+                None, _download_images, url
+            )
     except Exception as exc:
         logger.warning("Booru download failed: %s", failure_reason(exc))
-        images = []
+        images, has_spoiler = [], False
 
     if not images:
         await set_reaction(message, REACTION_FAILED)
@@ -158,7 +162,14 @@ async def handle_booru_links(update: TelegramUpdate, context: TelegramContext) -
     )
     chat_id = message.chat_id
     try:
-        await send_image_groups(context.bot, chat_id, images, caption, PARSE_MODE_HTML)
+        await send_image_groups(
+            context.bot,
+            chat_id,
+            images,
+            caption,
+            PARSE_MODE_HTML,
+            has_spoiler=has_spoiler,
+        )
     except Exception as exc:
         logger.warning("Booru upload failed: %s", failure_reason(exc))
         await set_reaction(message, REACTION_FAILED)

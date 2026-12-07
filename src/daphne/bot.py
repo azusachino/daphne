@@ -363,10 +363,18 @@ async def send_video_card(
 
 
 async def delete_original_message(update: TelegramUpdate) -> None:
-    try:
-        await update.message.delete()
-    except Exception as exc:
-        logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
+    message = update.message
+    if not message:
+        return
+    is_reply = message.reply_to_message is not None
+    is_topic = bool(message.is_topic_message)
+    if not (is_reply or is_topic):
+        try:
+            await message.delete()
+            return
+        except Exception as exc:
+            logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
+    await set_reaction(message, REACTION_DONE)
 
 
 async def _upload_resolved_video(
@@ -525,6 +533,7 @@ async def decide_delivery(
     await send_video_card(
         update, video, sender, _card_reason(decision.reason, video, preview_access)
     )
+    await set_reaction(update.message, REACTION_DONE)
     return decision
 
 

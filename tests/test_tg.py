@@ -130,5 +130,47 @@ class TestTelegramBoundary(unittest.IsolatedAsyncioTestCase):
         await raw_bot.session.close()
 
 
+class TestSpoilerDelivery(unittest.IsolatedAsyncioTestCase):
+    async def test_send_photo_or_document_passes_spoiler_only_to_photo(self):
+        from daphne.tg import send_photo_or_document
+
+        bot = MagicMock()
+        bot.send_photo = AsyncMock()
+        bot.send_document = AsyncMock()
+        await send_photo_or_document(
+            bot, 1, b"img", "a.jpg", "cap", "HTML", has_spoiler=True
+        )
+        self.assertTrue(bot.send_photo.await_args.kwargs["has_spoiler"])
+        bot.send_document.assert_not_awaited()
+
+        bot.send_photo = AsyncMock(side_effect=Exception("dimensions"))
+        await send_photo_or_document(
+            bot, 1, b"img", "a.jpg", "cap", "HTML", has_spoiler=True
+        )
+        bot.send_document.assert_awaited_once()
+        self.assertNotIn("has_spoiler", bot.send_document.await_args.kwargs)
+
+    async def test_send_image_groups_spoiler_on_photos_only_not_documents(self):
+        from aiogram.types import InputMediaDocument, InputMediaPhoto
+
+        bot = MagicMock()
+        bot.send_media_group = AsyncMock()
+        bot.send_document = AsyncMock()
+        images = [
+            (b"a" * 10, "1.jpg"),
+            (b"b" * 10, "2.jpg"),
+            (b"c" * 10_000_001, "3.png"),
+            (b"d" * 10_000_001, "4.png"),
+        ]
+        await send_image_groups(bot, 1, images, "caption", "HTML", has_spoiler=True)
+        self.assertEqual(bot.send_media_group.await_count, 2)
+        photo_media = bot.send_media_group.await_args_list[0].kwargs["media"]
+        doc_media = bot.send_media_group.await_args_list[1].kwargs["media"]
+        self.assertTrue(all(isinstance(m, InputMediaPhoto) for m in photo_media))
+        self.assertTrue(all(m.has_spoiler is True for m in photo_media))
+        self.assertTrue(all(isinstance(m, InputMediaDocument) for m in doc_media))
+        self.assertTrue(all(getattr(m, "has_spoiler", None) is None for m in doc_media))
+
+
 if __name__ == "__main__":
     unittest.main()

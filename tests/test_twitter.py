@@ -1015,3 +1015,22 @@ class TestTwitterFailureReply(unittest.IsolatedAsyncioTestCase):
         react.assert_awaited_once()
         self.assertEqual(react.await_args.args[1], "😢")
         update.message.delete.assert_not_called()
+
+    def test_long_tweet_caption_is_truncated_at_700_and_expandable(self):
+        caption = build_caption("x" * 750, "https://x.com/nasa/status/1", None, "nasa")
+        self.assertIn(f"<blockquote expandable>{'x' * 700}...</blockquote>", caption)
+        self.assertNotIn("x" * 701, caption)
+
+    def test_article_caption_always_wraps_preview_in_expandable_blockquote(self):
+        from daphne.twitter import build_article_caption
+
+        caption = build_article_caption(
+            "Title",
+            "Short article preview.",
+            "https://x.com/nasa/status/1",
+            None,
+            "nasa",
+        )
+        self.assertIn(
+            "<blockquote expandable>Short article preview.</blockquote>", caption
+        )

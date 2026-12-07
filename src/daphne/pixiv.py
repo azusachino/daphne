@@ -403,7 +403,14 @@ async def handle_pixiv_links(update: TelegramUpdate, context: TelegramContext) -
     try:
         caption = build_caption(original_url, images[0][1], info, sender, remaining)
         chat_id = message.chat_id
-        await send_image_groups(context.bot, chat_id, images, caption, PARSE_MODE_HTML)
+        await send_image_groups(
+            context.bot,
+            chat_id,
+            images,
+            caption,
+            PARSE_MODE_HTML,
+            has_spoiler=restricted,
+        )
     except Exception as exc:
         logger.warning("Pixiv image upload failed for %s: %s", artwork_id, exc)
         await set_reaction(message, REACTION_FAILED)

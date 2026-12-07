@@ -171,6 +171,18 @@ class TestBlueskyFailureReporting(unittest.IsolatedAsyncioTestCase):
         )
         update.message.delete.assert_not_called()
 
+    def test_long_bluesky_caption_is_truncated_at_700_and_expandable(self):
+        long_text = "x" * 750
+        caption = build_bluesky_caption(
+            long_text,
+            "https://bsky.app/profile/a/post/1",
+            "Alice",
+            "a.bsky.social",
+            None,
+        )
+        self.assertIn(f"<blockquote expandable>{'x' * 700}...</blockquote>", caption)
+        self.assertNotIn("x" * 701, caption)
+
     async def test_failed_photo_send_is_reported_not_raised(self):
         context = MagicMock()
         context.bot.send_chat_action = AsyncMock()
@@ -261,3 +273,15 @@ class TestBlueskyStageReplies(unittest.IsolatedAsyncioTestCase):
             "Could not convert", context.bot.send_message.await_args.kwargs["text"]
         )
         update.message.delete.assert_not_called()
+
+    def test_long_bluesky_caption_is_truncated_at_700_and_expandable(self):
+        long_text = "x" * 750
+        caption = build_bluesky_caption(
+            long_text,
+            "https://bsky.app/profile/a/post/1",
+            "Alice",
+            "a.bsky.social",
+            None,
+        )
+        self.assertIn(f"<blockquote expandable>{'x' * 700}...</blockquote>", caption)
+        self.assertNotIn("x" * 701, caption)

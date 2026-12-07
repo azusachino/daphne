@@ -431,12 +431,12 @@ def build_caption(
         tags.append(slug)
 
     tweet_text = without_tagged_hashtags(tweet_text, tags)
-    if len(tweet_text) > 900:
-        tweet_text = tweet_text[:900] + "..."
+    if len(tweet_text) > 700:
+        tweet_text = tweet_text[:700] + "..."
 
     return (
         HtmlMessage(sender=sender)
-        .text(tweet_text or None)
+        .expandable_text(tweet_text or None)
         .link(tweet_url, "🔗 Source (Twitter)")
         .tags(*tags)
         .render()
@@ -542,7 +542,11 @@ def build_article_caption(
         tags.append(slug)
 
     title, _ = _truncate_article_text(str(title), 180)
-    message = HtmlMessage(sender=sender).title(title).text(preview_text)
+    message = (
+        HtmlMessage(sender=sender)
+        .title(title)
+        .expandable_text(preview_text, always=True)
+    )
     if text_truncated:
         message.text("Article shortened; open the source for the full text.")
     if omitted_media:
@@ -551,16 +555,9 @@ def build_article_caption(
 
 
 async def try_delete_message(update: TelegramUpdate) -> None:
-    message = update.message
-    if not message:
-        return
-    is_reply = message.reply_to_message is not None
-    is_topic = bool(message.is_topic_message)
-    if not (is_reply or is_topic):
-        try:
-            await message.delete()
-        except Exception as e:
-            logger.warning(f"Failed to delete original message: {e}")
+    from daphne.bot import delete_original_message
+
+    await delete_original_message(update)
 
 
 async def handle_twitter_links(

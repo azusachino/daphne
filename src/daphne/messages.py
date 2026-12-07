@@ -112,6 +112,28 @@ class HtmlMessage:
             self.blocks.append(escape_html(value))
         return self
 
+    def expandable_text(
+        self,
+        value: object,
+        *,
+        threshold_chars: int = 240,
+        threshold_lines: int = 4,
+        always: bool = False,
+    ) -> "HtmlMessage":
+        if value is None or value == "":
+            return self
+        text = str(value)
+        escaped = escape_html(text)
+        if (
+            always
+            or len(text) > threshold_chars
+            or text.count("\n") + 1 > threshold_lines
+        ):
+            self.blocks.append(f"<blockquote expandable>{escaped}</blockquote>")
+        else:
+            self.blocks.append(escaped)
+        return self
+
     def fields(self, *items: tuple[str, object]) -> "HtmlMessage":
         lines = []
         for label, value in items:

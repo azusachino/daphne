@@ -124,14 +124,14 @@ def build_bluesky_caption(
         if tag != "bluesky":
             tags.append(tag)
 
-    if len(text) > 900:
-        text = text[:900] + "..."
+    if len(text) > 700:
+        text = text[:700] + "..."
 
     title = f"{author_name} (@{author_handle})"
     return (
         HtmlMessage(sender=sender)
         .title(title)
-        .text(text or None)
+        .expandable_text(text or None)
         .link(url, "🔗 Source (Bluesky)")
         .tags(*tags)
         .render()

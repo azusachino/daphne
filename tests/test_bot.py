@@ -254,6 +254,8 @@ class TestVideoHandler(unittest.IsolatedAsyncioTestCase):
         self.update.effective_chat.id = -1002058191932
         self.update.message.reply_text = AsyncMock()
         self.update.message.delete = AsyncMock()
+        self.update.message.reply_to_message = None
+        self.update.message.is_topic_message = False
         self.status = MagicMock()
         self.status.delete = AsyncMock()
         self.status.edit_text = AsyncMock()
@@ -571,6 +573,8 @@ class TestCallbackAndMessageHandler(unittest.IsolatedAsyncioTestCase):
         self.update.effective_chat.id = -1002058191932
         self.update.message.reply_text = AsyncMock()
         self.update.message.delete = AsyncMock()
+        self.update.message.reply_to_message = None
+        self.update.message.is_topic_message = False
         self.status = MagicMock()
         self.status.delete = AsyncMock()
         self.status.edit_text = AsyncMock()
@@ -828,6 +832,49 @@ class TestReactions(unittest.IsolatedAsyncioTestCase):
         message.set_reaction = AsyncMock(side_effect=Exception("no rights"))
         # Must not propagate.
         await bot_module.set_reaction(message, bot_module.REACTION_FAILED)
+
+    async def test_decide_delivery_sets_done_reaction_when_card_kept(self):
+        update = MagicMock()
+        update.effective_user.id = 1
+        update.effective_chat.id = 2
+        update.message = MagicMock()
+        video = _video(size=10**9)
+        with (
+            patch.object(bot_module, "send_video_card", new_callable=AsyncMock) as card,
+            patch.object(bot_module, "set_reaction", new_callable=AsyncMock) as react,
+            patch.object(bot_module.rbac_service, "check_access") as access,
+        ):
+            access.return_value.is_allowed.return_value = False
+            await bot_module.decide_delivery(update, video, "alice")
+        card.assert_awaited_once()
+        react.assert_awaited_once_with(update.message, bot_module.REACTION_DONE)
+
+    async def test_delete_original_message_sets_done_when_kept(self):
+        for kind, setup in (
+            ("reply", lambda m: setattr(m, "reply_to_message", MagicMock())),
+            ("topic", lambda m: setattr(m, "is_topic_message", True)),
+            (
+                "failed_delete",
+                lambda m: setattr(
+                    m, "delete", AsyncMock(side_effect=RuntimeError("no"))
+                ),
+            ),
+        ):
+            with self.subTest(kind=kind):
+                update = MagicMock()
+                msg = MagicMock()
+                msg.reply_to_message = None
+                msg.is_topic_message = False
+                msg.delete = AsyncMock()
+                setup(msg)
+                update.message = msg
+                with patch.object(
+                    bot_module, "set_reaction", new_callable=AsyncMock
+                ) as react:
+                    await bot_module.delete_original_message(update)
+                react.assert_awaited_once_with(msg, bot_module.REACTION_DONE)
+                if kind in ("reply", "topic"):
+                    msg.delete.assert_not_awaited()
 
 
 class TestConcurrencyConfig(unittest.TestCase):

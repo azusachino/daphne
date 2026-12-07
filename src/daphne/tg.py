@@ -83,6 +83,7 @@ async def send_photo_or_document(
     name: str,
     caption: Optional[str] = None,
     parse_mode: Optional[str] = None,
+    has_spoiler: bool = False,
 ) -> None:
     """Send one image as a photo; if Telegram refuses it as one, send the file as a document.
 
@@ -90,12 +91,15 @@ async def send_photo_or_document(
     A document carries the same image without that limit.
     """
     try:
-        await bot.send_photo(
-            chat_id=chat_id,
-            photo=image_input(data, name),
-            caption=caption,
-            parse_mode=parse_mode,
-        )
+        photo_kwargs: dict[str, Any] = {
+            "chat_id": chat_id,
+            "photo": image_input(data, name),
+            "caption": caption,
+            "parse_mode": parse_mode,
+        }
+        if has_spoiler:
+            photo_kwargs["has_spoiler"] = True
+        await bot.send_photo(**photo_kwargs)
     except Exception as exc:
         logger.info("Photo refused, sending as a document: %s", failure_reason(exc))
         await bot.send_document(
@@ -112,6 +116,7 @@ async def send_image_groups(
     images: list[tuple[bytes, str]],
     caption: str,
     parse_mode: str,
+    has_spoiler: bool = False,
 ) -> None:
     """Send eligible photos and oversized files in separate albums of at most ten."""
     caption_available = True
@@ -129,6 +134,11 @@ async def send_image_groups(
                         parse_mode=parse_mode
                         if index == 0 and caption_available
                         else None,
+                        **(
+                            {"has_spoiler": True}
+                            if kind == "photo" and has_spoiler
+                            else {}
+                        ),
                     )
                     for index, (data, name) in enumerate(batch)
                 ]
@@ -142,7 +152,13 @@ async def send_image_groups(
                 text = caption if caption_available else None
                 if kind == "photo":
                     await send_photo_or_document(
-                        bot, chat_id, data, name, text, parse_mode
+                        bot,
+                        chat_id,
+                        data,
+                        name,
+                        text,
+                        parse_mode,
+                        has_spoiler=has_spoiler,
                     )
                 else:
                     await bot.send_document(
