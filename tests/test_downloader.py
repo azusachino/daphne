@@ -1,24 +1,24 @@
-import os
-import signal
-import unittest
-import tempfile
-import shutil
 import json
+import os
+import shutil
+import signal
 import subprocess
-from unittest.mock import patch, MagicMock
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
 
 from daphne import downloader
 from daphne.bilibili import BilibiliError, RateLimitedError
 from daphne.downloader import (
-    yutto_fetch,
-    scan_largest_media_file,
     download_video,
-    probe_video_dimensions,
-    fetch_ytdlp_metadata,
     fetch_instagram_fallback_media,
+    fetch_ytdlp_metadata,
     format_duration,
     format_video_caption,
+    probe_video_dimensions,
     sanitize_video_url,
+    scan_largest_media_file,
+    yutto_fetch,
 )
 
 
@@ -534,7 +534,7 @@ class TestBilibiliChain(unittest.TestCase):
             _media(folder, "full.mp4"),
             290,
         )
-        durations = lambda path: 50 if "partial" in path else 290  # noqa: E731
+        durations = lambda path: 50 if "partial" in path else 290
         with (
             patch("daphne.downloader.probe_video_duration", side_effect=durations),
             patch("daphne.downloader.bilibili.store_video") as store,
@@ -550,7 +550,7 @@ class TestBilibiliChain(unittest.TestCase):
             _media(folder, "longer.mp4"),
             120,
         )
-        durations = lambda path: 50 if "short" in path else 120  # noqa: E731
+        durations = lambda path: 50 if "short" in path else 120
         with (
             patch("daphne.downloader.probe_video_duration", side_effect=durations),
             patch("daphne.downloader.bilibili.store_video") as store,
@@ -574,16 +574,20 @@ class TestBilibiliChain(unittest.TestCase):
             download_video(self.BILI, self.test_dir)
 
     def test_no_new_engine_starts_after_the_time_budget(self):
-        with patch.object(downloader, "BILIBILI_CHAIN_BUDGET_SECONDS", -1.0):
-            with self.assertRaises(RuntimeError):
-                download_video(self.BILI, self.test_dir)
+        with (
+            patch.object(downloader, "BILIBILI_CHAIN_BUDGET_SECONDS", -1.0),
+            self.assertRaises(RuntimeError),
+        ):
+            download_video(self.BILI, self.test_dir)
         self.native.assert_not_called()
         self.yutto.assert_not_called()
 
     def test_logs_name_the_host_not_the_full_link(self):
-        with patch("daphne.downloader.logger.warning") as warn:
-            with self.assertRaises(RuntimeError):
-                download_video(self.BILI, self.test_dir)
+        with (
+            patch("daphne.downloader.logger.warning") as warn,
+            self.assertRaises(RuntimeError),
+        ):
+            download_video(self.BILI, self.test_dir)
         logged = str(warn.call_args_list)
         self.assertNotIn("BV1aMEj62EdA", logged)
 
@@ -610,9 +614,9 @@ class TestYuttoHardening(unittest.TestCase):
         with (
             patch("daphne.downloader.check_public_url"),
             patch("daphne.downloader.subprocess.Popen", return_value=proc),
+            self.assertRaisesRegex(RuntimeError, "produced no file"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "produced no file"):
-                yutto_fetch(self.BILI, self.test_dir)
+            yutto_fetch(self.BILI, self.test_dir)
 
     def test_timeout_kills_the_whole_process_group(self):
         proc = MagicMock(pid=77)
@@ -629,15 +633,17 @@ class TestYuttoHardening(unittest.TestCase):
         self.assertIn("timeout", output)
 
     def test_tools_do_not_inherit_the_bot_token(self):
-        with patch.dict(
-            os.environ,
-            {"DAPHNE_BOT_TOKEN": "123:SECRET", "PATH": "/usr/bin"},
-            clear=True,
+        with (
+            patch.dict(
+                os.environ,
+                {"DAPHNE_BOT_TOKEN": "123:SECRET", "PATH": "/usr/bin"},
+                clear=True,
+            ),
+            patch("daphne.downloader.subprocess.Popen") as popen,
         ):
-            with patch("daphne.downloader.subprocess.Popen") as popen:
-                popen.return_value.communicate.return_value = ("", "")
-                popen.return_value.returncode = 0
-                downloader._run_cmd(["uvx", "yt-dlp"])
+            popen.return_value.communicate.return_value = ("", "")
+            popen.return_value.returncode = 0
+            downloader._run_cmd(["uvx", "yt-dlp"])
         env = popen.call_args.kwargs["env"]
         self.assertNotIn("DAPHNE_BOT_TOKEN", env)
         self.assertEqual(env["PATH"], "/usr/bin")

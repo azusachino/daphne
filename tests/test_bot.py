@@ -3,24 +3,24 @@ import os
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from matcha import Card, MediaInfo, Policy, Reason, StreamPlan
+
 from daphne import bot as bot_module
 from daphne.bot import (
     _upload_resolved_video,
     extract_video_url,
     help_command,
-    start_command,
-    log_update,
     log_handler,
+    log_update,
+    start_command,
 )
 from daphne.config import (
     load_config,
     max_concurrent_downloads,
     max_user_concurrent_downloads,
 )
-from daphne.messages import PARSE_MODE_HTML
 from daphne.rbac import RbacService, get_rbac_config_path
 from daphne.video import Video
-from matcha import Card, MediaInfo, Policy, Reason, StreamPlan
 
 BILI = "https://www.bilibili.com/video/BV1abc"
 
@@ -103,17 +103,21 @@ class TestPathsAndXDG(unittest.TestCase):
         load_config.cache_clear()
 
     def test_rbac_cwd_fallback(self):
-        with patch.dict(os.environ, {}, clear=True):
-            with patch("os.path.exists", lambda path: path == "rbac.toml"):
-                self.assertEqual(get_rbac_config_path(), "rbac.toml")
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("os.path.exists", lambda path: path == "rbac.toml"),
+        ):
+            self.assertEqual(get_rbac_config_path(), "rbac.toml")
 
     def test_rbac_xdg_fallback(self):
-        with patch.dict(os.environ, {}, clear=True):
-            with patch("os.path.exists", return_value=False):
-                self.assertEqual(
-                    get_rbac_config_path(),
-                    os.path.expanduser("~/.config/daphne/rbac.toml"),
-                )
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("os.path.exists", return_value=False),
+        ):
+            self.assertEqual(
+                get_rbac_config_path(),
+                os.path.expanduser("~/.config/daphne/rbac.toml"),
+            )
 
 
 class TestApplicationBuilder(unittest.TestCase):
@@ -202,9 +206,11 @@ class TestLogHandler(unittest.IsolatedAsyncioTestCase):
             raise ValueError("boom")
 
         wrapped = log_handler("my_handler")(inner)
-        with self.assertLogs("daphne.bot", level="INFO") as cm:
-            with self.assertRaises(ValueError):
-                await wrapped(self._update(), MagicMock())
+        with (
+            self.assertLogs("daphne.bot", level="INFO") as cm,
+            self.assertRaises(ValueError),
+        ):
+            await wrapped(self._update(), MagicMock())
 
         joined = "\n".join(cm.output)
         self.assertIn("Handler start: name=my_handler", joined)
@@ -226,9 +232,7 @@ class TestBotCommands(unittest.IsolatedAsyncioTestCase):
         self.update.message.reply_text.assert_called_once()
         text = self.update.message.reply_text.call_args[0][0]
         self.assertIn("Twitter/X", text)
-        self.assertEqual(
-            self.update.message.reply_text.call_args[1]["parse_mode"], PARSE_MODE_HTML
-        )
+        self.assertNotIn("parse_mode", self.update.message.reply_text.call_args[1])
 
     async def test_start_command_responds(self):
         await start_command(self.update, self.context)
@@ -254,6 +258,8 @@ class TestVideoHandler(unittest.IsolatedAsyncioTestCase):
         self.update.effective_chat.id = -1002058191932
         self.update.message.reply_text = AsyncMock()
         self.update.message.delete = AsyncMock()
+        self.update.message.reply_to_message = None
+        self.update.message.is_topic_message = False
         self.status = MagicMock()
         self.status.delete = AsyncMock()
         self.status.edit_text = AsyncMock()
@@ -571,6 +577,8 @@ class TestCallbackAndMessageHandler(unittest.IsolatedAsyncioTestCase):
         self.update.effective_chat.id = -1002058191932
         self.update.message.reply_text = AsyncMock()
         self.update.message.delete = AsyncMock()
+        self.update.message.reply_to_message = None
+        self.update.message.is_topic_message = False
         self.status = MagicMock()
         self.status.delete = AsyncMock()
         self.status.edit_text = AsyncMock()
@@ -654,8 +662,9 @@ class TestCallbackAndMessageHandler(unittest.IsolatedAsyncioTestCase):
     async def test_an_unreadable_link_keeps_the_message_and_names_the_reason(
         self, mock_resolve, mock_rbac
     ):
-        from daphne.video import Unreadable
         from matcha import Reason
+
+        from daphne.video import Unreadable
 
         mock_access = MagicMock()
         mock_access.is_allowed.return_value = True
@@ -828,6 +837,49 @@ class TestReactions(unittest.IsolatedAsyncioTestCase):
         message.set_reaction = AsyncMock(side_effect=Exception("no rights"))
         # Must not propagate.
         await bot_module.set_reaction(message, bot_module.REACTION_FAILED)
+
+    async def test_decide_delivery_sets_done_reaction_when_card_kept(self):
+        update = MagicMock()
+        update.effective_user.id = 1
+        update.effective_chat.id = 2
+        update.message = MagicMock()
+        video = _video(size=10**9)
+        with (
+            patch.object(bot_module, "send_video_card", new_callable=AsyncMock) as card,
+            patch.object(bot_module, "set_reaction", new_callable=AsyncMock) as react,
+            patch.object(bot_module.rbac_service, "check_access") as access,
+        ):
+            access.return_value.is_allowed.return_value = False
+            await bot_module.decide_delivery(update, video, "alice")
+        card.assert_awaited_once()
+        react.assert_awaited_once_with(update.message, bot_module.REACTION_DONE)
+
+    async def test_delete_original_message_sets_done_when_kept(self):
+        for kind, setup in (
+            ("reply", lambda m: setattr(m, "reply_to_message", MagicMock())),
+            ("topic", lambda m: setattr(m, "is_topic_message", True)),
+            (
+                "failed_delete",
+                lambda m: setattr(
+                    m, "delete", AsyncMock(side_effect=RuntimeError("no"))
+                ),
+            ),
+        ):
+            with self.subTest(kind=kind):
+                update = MagicMock()
+                msg = MagicMock()
+                msg.reply_to_message = None
+                msg.is_topic_message = False
+                msg.delete = AsyncMock()
+                setup(msg)
+                update.message = msg
+                with patch.object(
+                    bot_module, "set_reaction", new_callable=AsyncMock
+                ) as react:
+                    await bot_module.delete_original_message(update)
+                react.assert_awaited_once_with(msg, bot_module.REACTION_DONE)
+                if kind in ("reply", "topic"):
+                    msg.delete.assert_not_awaited()
 
 
 class TestConcurrencyConfig(unittest.TestCase):

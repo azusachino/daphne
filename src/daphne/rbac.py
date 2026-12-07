@@ -1,7 +1,8 @@
+import logging
 import os
 import time
-import logging
-from typing import Dict, Any, Tuple, Optional
+from typing import Any
+
 from daphne.config import rbac_config
 
 logger = logging.getLogger(__name__)
@@ -29,20 +30,20 @@ class AccessResult:
 
 
 class RbacService:
-    def __init__(self, config_dict: Optional[Dict[str, Any]] = None):
+    def __init__(self, config_dict: dict[str, Any] | None = None):
         if config_dict is None:
             config_dict = {}
 
         # Load public commands
-        self.public_commands = set(
+        self.public_commands = {
             c.lower() for c in config_dict.get("public_commands", ["help"])
-        )
+        }
 
         # Load roles
         self.roles = {}
         roles_data = config_dict.get("roles", {})
         for role_name, role_info in roles_data.items():
-            perms = set(p.lower() for p in role_info.get("permissions", []))
+            perms = {p.lower() for p in role_info.get("permissions", [])}
             self.roles[role_name] = perms
 
         # Load users and chats. Store keys as both int and str to be absolutely safe
@@ -63,7 +64,7 @@ class RbacService:
                 pass
 
         # Rate limiter: (user_id, command) -> (count, start_time)
-        self.rate_limiter: Dict[Tuple[int, str], Tuple[int, float]] = {}
+        self.rate_limiter: dict[tuple[int, str], tuple[int, float]] = {}
 
         try:
             self.convert_link_limit = int(config_dict.get("convert_link_limit", 60))
@@ -90,11 +91,11 @@ class RbacService:
         except TypeError, ValueError:
             self.help_limit = 10
 
-        self.action_timestamps: Dict[Tuple[int, str], list[float]] = {}
+        self.action_timestamps: dict[tuple[int, str], list[float]] = {}
         self.max_tracked_keys = 2048
 
     @classmethod
-    def load(cls, path: str | None = None) -> "RbacService":
+    def load(cls, path: str | None = None) -> RbacService:
         config_dict = rbac_config()
         if config_dict:
             logger.info("RBAC configuration loaded from config.toml")
@@ -108,14 +109,14 @@ class RbacService:
             )
             return cls()
 
-        try:
-            import tomllib
+        import tomllib
 
+        try:
             with open(path, "rb") as f:
                 data = tomllib.load(f)
             logger.info(f"RBAC configuration loaded from {path}")
             return cls(data)
-        except Exception as e:
+        except (OSError, ValueError) as e:
             logger.error(
                 f"Failed to load RBAC configuration from {path}: {e}. Falling back to default configuration."
             )

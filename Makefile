@@ -1,5 +1,7 @@
 .PHONY: dev init init-local test fmt fmt-check lint ready image-build image-push image-local verify up down
 
+export UV_EXCLUDE_NEWER ?= P3D
+
 CONTAINER_TOOL ?= $(shell which podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE_TOOL ?= $(CONTAINER_TOOL) compose
 IMAGE ?= docker.io/azusachino/daphne

@@ -46,7 +46,7 @@ class RedactSecrets(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             message = redact(record.getMessage())
-        except Exception:
+        except Exception:  # noqa: BLE001
             # A bad format string is the caller's bug. Keep the record as it was so the
             # handler reports the logging error, rather than hiding it.
             return True
@@ -57,7 +57,7 @@ class RedactSecrets(logging.Filter):
                 record.exc_text = redact(
                     "".join(traceback.format_exception(*record.exc_info))
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001
                 record.exc_info, record.exc_text = None, "<traceback unavailable>"
         return True
 

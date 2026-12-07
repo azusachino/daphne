@@ -1,20 +1,22 @@
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
-import httpx
+
+import httpx2
+
 from daphne.twitter import (
     X_RESOLVE_FAILED_TEXT,
     article_media_lists,
     article_preview_text,
     build_caption,
-    extract_hashtags,
     contains_twitter_link,
+    extract_hashtags,
     extract_twitter_link,
     handle_twitter_links,
+    select_twitter_video,
+    select_twitter_video_url,
     send_media_group_helper,
     send_video_helper,
     send_videos,
-    select_twitter_video,
-    select_twitter_video_url,
     without_tagged_hashtags,
 )
 
@@ -198,7 +200,6 @@ class TestSendVideoHelper(unittest.IsolatedAsyncioTestCase):
             123,
             "https://video.twimg.com/vid/avc1/960x720/main.mp4",
             "caption",
-            "HTML",
             width=960,
             height=720,
             duration=487,
@@ -208,7 +209,6 @@ class TestSendVideoHelper(unittest.IsolatedAsyncioTestCase):
             chat_id=123,
             video="https://video.twimg.com/vid/avc1/960x720/main.mp4",
             caption="caption",
-            parse_mode="HTML",
             supports_streaming=True,
             width=960,
             height=720,
@@ -238,12 +238,12 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.context.bot.send_media_group = AsyncMock()
         self.context.bot.send_message = AsyncMock()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_no_media_sends_html_message(self, mock_get):
         # API succeeds, but tweet has no media
         self.update.message.text = "Here: https://x.com/jack/status/20"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -263,16 +263,16 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.context.bot.send_message.assert_called_once()
         _, kwargs = self.context.bot.send_message.call_args
         self.assertEqual(kwargs["chat_id"], 123456)
-        self.assertEqual(kwargs["parse_mode"], "HTML")
+        self.assertNotIn("parse_mode", kwargs)
         self.assertIn("just setting up my twttr", kwargs["text"])
         self.assertIn("https://x.com/jack/status/20", kwargs["text"])
         self.update.message.delete.assert_called_once()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_single_photo_success(self, mock_get):
         self.update.message.text = "Check: https://twitter.com/nasa/status/999"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -295,7 +295,7 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         kwargs = self.context.bot.send_photo.call_args[1]
         self.assertEqual(kwargs["chat_id"], 123456)
         self.assertEqual(kwargs["photo"], "https://pbs.twimg.com/media/test.jpg")
-        self.assertEqual(kwargs["parse_mode"], "HTML")
+        self.assertNotIn("parse_mode", kwargs)
         self.assertIn("Beautiful space view", kwargs["caption"])
         self.assertIn("#twitter #nasa #hubble", kwargs["caption"])
         self.assertIn("#twitter #nasa #hubble", kwargs["caption"])
@@ -303,11 +303,11 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertIn("https://twitter.com/nasa/status/999", kwargs["caption"])
         self.update.message.delete.assert_called_once()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_multi_photo_success(self, mock_get):
         self.update.message.text = "https://x.com/nasa/status/999"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -339,11 +339,11 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Check these photos", media_group[0].caption)
         self.update.message.delete.assert_called_once()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_video_success(self, mock_get):
         self.update.message.text = "https://x.com/nasa/status/999"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -390,11 +390,11 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         )
         self.update.message.delete.assert_called_once()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_mixed_media_sends_photos_and_video(self, mock_get):
         self.update.message.text = "https://x.com/nasa/status/999"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -427,10 +427,10 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertIn("#twitter #nasa", media_group[0].caption)
         self.update.message.delete.assert_called_once()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_mp4_gifs_form_own_video_album(self, mock_get):
         self.update.message.text = "https://x.com/nasa/status/999"
-        response = MagicMock(spec=httpx.Response)
+        response = MagicMock(spec=httpx2.Response)
         response.status_code = 200
         response.json.return_value = {
             "code": 200,
@@ -451,10 +451,10 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.context.bot.send_animation.assert_not_called()
         self.update.message.delete.assert_awaited_once()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_partial_failure_keeps_original(self, mock_get):
         self.update.message.text = "https://x.com/nasa/status/999"
-        response = MagicMock(spec=httpx.Response)
+        response = MagicMock(spec=httpx2.Response)
         response.status_code = 200
         response.json.return_value = {
             "code": 200,
@@ -478,7 +478,7 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
     @patch("daphne.twitter.download_bytes", return_value=b"video")
     async def test_video_album_retries_as_upload(self, mock_download):
         self.context.bot.send_media_group.side_effect = [Exception("URL refused"), None]
-        await send_videos(self.context.bot, 123, ["one", "two"], "caption", "HTML", {})
+        await send_videos(self.context.bot, 123, ["one", "two"], "caption", {})
         group = self.context.bot.send_media_group.await_args.kwargs["media"]
         self.assertEqual([item.type for item in group], ["video", "video"])
         self.assertEqual(group[0].media.data, b"video")
@@ -486,11 +486,11 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mock_download.await_count, 2)
         self.context.bot.send_video.assert_not_awaited()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_gif_success(self, mock_get):
         self.update.message.text = "https://x.com/nasa/status/999"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -518,14 +518,14 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.update.message.delete.assert_called_once()
 
     @patch("daphne.twitter.logger.warning")
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     @patch("daphne.twitter.download_bytes")
     async def test_handle_media_send_by_url_fails_downloads_bytes(
         self, mock_download, mock_get, mock_log_warn
     ):
         self.update.message.text = "https://x.com/nasa/status/999"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -575,7 +575,6 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
             123456,
             ["https://pbs.twimg.com/media/1.jpg", "https://pbs.twimg.com/media/2.jpg"],
             "caption",
-            "HTML",
         )
 
         media = bot.send_media_group.call_args_list[1].kwargs["media"]
@@ -595,7 +594,7 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         bot.send_media_group = AsyncMock(
             side_effect=[Exception("URL rejected"), None, None]
         )
-        await send_media_group_helper(bot, 123, ["a", "b", "c", "d"], "caption", "HTML")
+        await send_media_group_helper(bot, 123, ["a", "b", "c", "d"], "caption")
         photo_album = bot.send_media_group.await_args_list[1].kwargs["media"]
         document_album = bot.send_media_group.await_args_list[2].kwargs["media"]
         self.assertEqual([item.type for item in photo_album], ["photo", "photo"])
@@ -605,14 +604,14 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(photo_album[0].caption, "caption")
         self.assertIsNone(document_album[0].caption)
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_single_photo_uses_api_author_not_url_username(self, mock_get):
         # URL says "nasa", but X redirects any username segment to the tweet
         # by ID regardless of what's typed - the API's author record is
         # authoritative, and can differ (renamed handle, wrong guess, etc).
         self.update.message.text = "https://twitter.com/nasa/status/999"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -633,11 +632,11 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         kwargs = self.context.bot.send_photo.call_args[1]
         self.assertIn("#twitter #nasahubble", kwargs["caption"])
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_no_author_skips_author_hashtag(self, mock_get):
         self.update.message.text = "https://x.com/jack/status/20"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -657,7 +656,7 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("#jack", kwargs["text"])
         self.assertIn("#twitter", kwargs["text"])
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_author_hashtag_not_duplicated_with_text_hashtag(
         self, mock_get
     ):
@@ -668,7 +667,7 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         # added twice.
         self.update.message.text = "https://x.com/nasa/status/999"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -687,7 +686,7 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertIn("#twitter #nasa", kwargs["text"])
         self.assertEqual(kwargs["text"].count("#nasa"), 1)
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_article_sends_cover_photo_with_title_and_preview(
         self, mock_get
     ):
@@ -697,7 +696,7 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
             "https://x.com/waterloo_intern/status/2081762065392541951"
         )
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -737,13 +736,13 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.context.bot.send_message.assert_not_called()
         self.update.message.delete.assert_called_once()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_article_with_promotional_tweet_text(self, mock_get):
         self.update.message.text = (
             "https://x.com/reactiverobot/status/2092638003789439075?s=20"
         )
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -780,11 +779,11 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Here's my advice for engineers", kwargs["caption"])
         self.context.bot.send_message.assert_not_called()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_article_sends_cover_and_first_three_media(self, mock_get):
         self.update.message.text = "https://x.com/writer/status/999"
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -833,13 +832,13 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertIn("The body.", media[0].caption)
         self.update.message.delete.assert_called_once()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_article_without_cover_sends_text_message(self, mock_get):
         self.update.message.text = (
             "https://x.com/waterloo_intern/status/2081762065392541951"
         )
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -867,14 +866,14 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.update.message.delete.assert_called_once()
 
     @patch("daphne.twitter.logger.warning")
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_api_404_keeps_original_without_link(
         self, mock_get, mock_log_warn
     ):
         self.update.message.text = "https://x.com/nasa/status/999"
 
         # API returns 404
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 404
         mock_get.return_value = mock_response
 
@@ -887,12 +886,12 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("fxtwitter", sent)
         self.update.message.delete.assert_not_called()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_api_exception_keeps_original_without_link(self, mock_get):
         self.update.message.text = "https://x.com/nasa/status/999"
 
         # API raises connection error
-        mock_get.side_effect = httpx.RequestError("Connection failed")
+        mock_get.side_effect = httpx2.RequestError("Connection failed")
 
         await handle_twitter_links(self.update, self.context)
 
@@ -903,12 +902,12 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("fxtwitter", sent)
         self.update.message.delete.assert_not_called()
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_reply_prevents_message_deletion(self, mock_get):
         self.update.message.text = "https://x.com/jack/status/20"
         self.update.message.reply_to_message = MagicMock()  # This message is a reply
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -926,12 +925,12 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.context.bot.send_message.assert_called_once()
         self.update.message.delete.assert_not_called()  # delete must not be called
 
-    @patch("daphne.twitter.httpx.AsyncClient.get")
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_topic_message_prevents_message_deletion(self, mock_get):
         self.update.message.text = "https://x.com/jack/status/20"
         self.update.message.is_topic_message = True  # This is a topic message
 
-        mock_response = MagicMock(spec=httpx.Response)
+        mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "code": 200,
@@ -1002,11 +1001,12 @@ class TestTwitterFailureReply(unittest.IsolatedAsyncioTestCase):
         context = MagicMock()
         context.bot.send_message = AsyncMock(side_effect=RuntimeError("telegram down"))
 
-        response = MagicMock(spec=httpx.Response)
+        response = MagicMock(spec=httpx2.Response)
         response.status_code = 404
         with (
             patch(
-                "daphne.twitter.httpx.AsyncClient.get", AsyncMock(return_value=response)
+                "daphne.twitter.httpx2.AsyncClient.get",
+                AsyncMock(return_value=response),
             ),
             patch("daphne.bot.set_reaction", new=AsyncMock()) as react,
         ):
@@ -1015,3 +1015,22 @@ class TestTwitterFailureReply(unittest.IsolatedAsyncioTestCase):
         react.assert_awaited_once()
         self.assertEqual(react.await_args.args[1], "😢")
         update.message.delete.assert_not_called()
+
+    def test_long_tweet_caption_is_truncated_at_700_and_expandable(self):
+        caption = build_caption("x" * 750, "https://x.com/nasa/status/1", None, "nasa")
+        self.assertIn(f"<blockquote expandable>{'x' * 700}...</blockquote>", caption)
+        self.assertNotIn("x" * 701, caption)
+
+    def test_article_caption_always_wraps_preview_in_expandable_blockquote(self):
+        from daphne.twitter import build_article_caption
+
+        caption = build_article_caption(
+            "Title",
+            "Short article preview.",
+            "https://x.com/nasa/status/1",
+            None,
+            "nasa",
+        )
+        self.assertIn(
+            "<blockquote expandable>Short article preview.</blockquote>", caption
+        )

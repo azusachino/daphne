@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import io
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Iterable, Optional
+from typing import Any
 
-import httpx
+import httpx2
 from aiogram import Bot, Dispatcher, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -42,7 +43,7 @@ LOCAL_BOT_API_TIMEOUT_SECONDS = 7200
 
 def failure_reason(exc: BaseException) -> str:
     """Name a failure for the logs without the request URL, which can carry a bot token."""
-    if isinstance(exc, httpx.HTTPStatusError):
+    if isinstance(exc, httpx2.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
     if isinstance(exc, TelegramAPIError):
         return f"Telegram {exc.message}"
@@ -81,28 +82,31 @@ async def send_photo_or_document(
     chat_id: int,
     data: bytes,
     name: str,
-    caption: Optional[str] = None,
-    parse_mode: Optional[str] = None,
+    caption: str | None = None,
+    has_spoiler: bool = False,
 ) -> None:
     """Send one image as a photo; if Telegram refuses it as one, send the file as a document.
 
     Telegram rejects some photos by size, dimensions or aspect ratio, whatever the file size.
     A document carries the same image without that limit.
+
+    parse_mode is not passed: the bot's default (HTML, see build_bot) applies.
     """
     try:
-        await bot.send_photo(
-            chat_id=chat_id,
-            photo=image_input(data, name),
-            caption=caption,
-            parse_mode=parse_mode,
-        )
-    except Exception as exc:
+        photo_kwargs: dict[str, Any] = {
+            "chat_id": chat_id,
+            "photo": image_input(data, name),
+            "caption": caption,
+        }
+        if has_spoiler:
+            photo_kwargs["has_spoiler"] = True
+        await bot.send_photo(**photo_kwargs)
+    except Exception as exc:  # noqa: BLE001
         logger.info("Photo refused, sending as a document: %s", failure_reason(exc))
         await bot.send_document(
             chat_id=chat_id,
             document=image_input(data, name),
             caption=caption,
-            parse_mode=parse_mode,
         )
 
 
@@ -111,7 +115,7 @@ async def send_image_groups(
     chat_id: int,
     images: list[tuple[bytes, str]],
     caption: str,
-    parse_mode: str,
+    has_spoiler: bool = False,
 ) -> None:
     """Send eligible photos and oversized files in separate albums of at most ten."""
     caption_available = True
@@ -126,9 +130,11 @@ async def send_image_groups(
                     media_type(
                         media=image_input(data, name),
                         caption=caption if index == 0 and caption_available else None,
-                        parse_mode=parse_mode
-                        if index == 0 and caption_available
-                        else None,
+                        **(
+                            {"has_spoiler": True}
+                            if kind == "photo" and has_spoiler
+                            else {}
+                        ),
                     )
                     for index, (data, name) in enumerate(batch)
                 ]
@@ -136,20 +142,24 @@ async def send_image_groups(
                     await bot.send_media_group(chat_id=chat_id, media=media)
                     caption_available = False
                     continue
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
                     logger.info("Image album refused: %s", failure_reason(exc))
             for data, name in batch:
                 text = caption if caption_available else None
                 if kind == "photo":
                     await send_photo_or_document(
-                        bot, chat_id, data, name, text, parse_mode
+                        bot,
+                        chat_id,
+                        data,
+                        name,
+                        text,
+                        has_spoiler=has_spoiler,
                     )
                 else:
                     await bot.send_document(
                         chat_id=chat_id,
                         document=image_input(data, name),
                         caption=text,
-                        parse_mode=parse_mode,
                     )
                 caption_available = False
 
@@ -160,10 +170,14 @@ def _media(value: Any) -> Any:
     media = getattr(value, "media", None)
     if media is None:
         return value
+    # An explicit parse_mode=None would override the bot's HTML default with plain
+    # text, so it is passed only when the value sets one.
+    parse_mode = getattr(value, "parse_mode", None)
+    extra = {"parse_mode": parse_mode} if parse_mode is not None else {}
     return InputMediaPhoto(
         media=_input_file(media),
         caption=getattr(value, "caption", None),
-        parse_mode=getattr(value, "parse_mode", None),
+        **extra,
     )
 
 

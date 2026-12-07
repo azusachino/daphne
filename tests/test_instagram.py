@@ -1,7 +1,6 @@
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-
 from daphne.instagram import (
     contains_instagram_link,
     extract_instagram_link,

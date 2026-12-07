@@ -5,22 +5,22 @@ import os
 import re
 import tempfile
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any, Optional
+from typing import Any
 
 from aiogram import BaseMiddleware, Bot, F
 from aiogram.filters import Command
 from aiogram.types import (
     BotCommand,
     ErrorEvent,
+    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     ReactionTypeEmoji,
     TelegramObject,
 )
-import uuid
-
 from matcha import Capabilities, Card, Delivery, MatchaError, Reason, Upload
 
 from daphne import bilibili
@@ -39,19 +39,11 @@ from daphne.downloader import (
 )
 from daphne.messages import (
     HtmlMessage,
-    PARSE_MODE_HTML,
     reason_text,
     sender_attribution,
 )
 from daphne.rbac import RbacService
 from daphne.redact import redact
-from daphne.video import (
-    Unreadable,
-    Video,
-    canonical_link,
-    resolve as resolve_video,
-    resolve_or_blank,
-)
 from daphne.tg import (
     TelegramBot,
     TelegramContext,
@@ -59,10 +51,19 @@ from daphne.tg import (
     adapt_callback_query,
     adapt_message,
     adapt_update,
-    failure_reason,
     context_for,
+    failure_reason,
     new_dispatcher,
     new_router,
+)
+from daphne.video import (
+    Unreadable,
+    Video,
+    canonical_link,
+    resolve_or_blank,
+)
+from daphne.video import (
+    resolve as resolve_video,
 )
 
 TG_HARD_LIMIT_BYTES = 2 * 1024 * 1024 * 1024
@@ -84,7 +85,7 @@ logger = logging.getLogger(__name__)
 # Semaphores are created lazily inside the running loop. A user must clear both
 # their own per-user slot and a shared global slot before a download proceeds,
 # so one big transfer cannot starve the executor for everyone else.
-_global_download_semaphore: Optional[asyncio.Semaphore] = None
+_global_download_semaphore: asyncio.Semaphore | None = None
 _user_download_semaphores: dict[int, asyncio.Semaphore] = {}
 _active_card_downloads: set[str] = set()
 MAX_USER_SEMAPHORES = 1024
@@ -112,7 +113,7 @@ def _get_user_download_semaphore(user_id: int) -> asyncio.Semaphore:
 
 @asynccontextmanager
 async def download_slot(
-    user_id: int, on_wait: Optional[Callable[[], Awaitable[None]]] = None
+    user_id: int, on_wait: Callable[[], Awaitable[None]] | None = None
 ):
     """
     Acquire a per-user then global download slot. If a slot is not immediately
@@ -124,11 +125,10 @@ async def download_slot(
     if on_wait is not None and (user_sem.locked() or global_sem.locked()):
         try:
             await on_wait()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
-    async with user_sem:
-        async with global_sem:
-            yield
+    async with user_sem, global_sem:
+        yield
 
 
 ENV_BOT_TOKEN = "DAPHNE_BOT_TOKEN"
@@ -145,7 +145,7 @@ REACTION_DONE = "👍"
 REACTION_FAILED = "😢"
 
 
-async def set_reaction(message, emoji: Optional[str]) -> None:
+async def set_reaction(message, emoji: str | None) -> None:
     """
     Best-effort reaction on the user's message. Passing ``None`` clears it.
     Swallows all errors (private chats, unsupported emoji, missing rights) so
@@ -156,7 +156,7 @@ async def set_reaction(message, emoji: Optional[str]) -> None:
     try:
         reaction = [ReactionTypeEmoji(emoji=emoji)] if emoji else []
         await message.set_reaction(reaction=reaction)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to set reaction %s: %s", emoji, exc)
 
 
@@ -203,11 +203,11 @@ async def check_access_and_reply(update: TelegramUpdate, command: str) -> bool:
         text = HtmlMessage().text("Rate limit exceeded. Please wait.").render()
     else:
         text = HtmlMessage().text(f"Permission denied: {access.reason}").render()
-    await update.message.reply_text(text, parse_mode=PARSE_MODE_HTML)
+    await update.message.reply_text(text)
     return False
 
 
-def _daphne_overview(sender: Optional[str], greeting: bool = False) -> str:
+def _daphne_overview(sender: str | None, greeting: bool = False) -> str:
     body = (
         "Send a Twitter/X, Pixiv, Bluesky, Instagram, TikTok, Bilibili, or "
         "YouTube link and I will convert it into Telegram-friendly media."
@@ -225,14 +225,14 @@ async def start_command(update: TelegramUpdate, context: TelegramContext) -> Non
     if not await check_access_and_reply(update, "help"):
         return
     text = _daphne_overview(sender_attribution(update.effective_user), greeting=True)
-    await update.message.reply_text(text, parse_mode=PARSE_MODE_HTML)
+    await update.message.reply_text(text)
 
 
 async def help_command(update: TelegramUpdate, context: TelegramContext) -> None:
     if not await check_access_and_reply(update, "help"):
         return
     text = _daphne_overview(sender_attribution(update.effective_user))
-    await update.message.reply_text(text, parse_mode=PARSE_MODE_HTML)
+    await update.message.reply_text(text)
 
 
 def extract_video_url(text: str) -> str | None:
@@ -269,7 +269,7 @@ async def _charge_preview(update: TelegramUpdate) -> None:
     chat_id = update.effective_chat.id if update.effective_chat else 0
     try:
         rbac_service.check_access(user_id, chat_id, "preview_video")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("preview_video charge failed: %s", failure_reason(exc))
 
 
@@ -291,7 +291,7 @@ def _card_reason(reason: Reason, video: Video, preview_access) -> str:
     return reason_text(reason)
 
 
-def _duration_text(seconds: float | int | None) -> str:
+def _duration_text(seconds: float | None) -> str:
     if seconds is None:
         return "Unknown"
     try:
@@ -356,17 +356,24 @@ async def send_video_card(
 
     await update.message.reply_text(
         text,
-        parse_mode=PARSE_MODE_HTML,
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[buttons]),
     )
 
 
 async def delete_original_message(update: TelegramUpdate) -> None:
-    try:
-        await update.message.delete()
-    except Exception as exc:
-        logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
+    message = update.message
+    if not message:
+        return
+    is_reply = message.reply_to_message is not None
+    is_topic = bool(message.is_topic_message)
+    if not (is_reply or is_topic):
+        try:
+            await message.delete()
+            return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
+    await set_reaction(message, REACTION_DONE)
 
 
 async def _upload_resolved_video(
@@ -382,7 +389,6 @@ async def _upload_resolved_video(
     sender = sender_attribution(update.effective_user)
     status_msg = await update.message.reply_text(
         HtmlMessage(sender=sender).text("Preparing download...").render(),
-        parse_mode=PARSE_MODE_HTML,
     )
 
     loop = asyncio.get_running_loop()
@@ -390,7 +396,7 @@ async def _upload_resolved_video(
         await context.bot.send_chat_action(
             chat_id=update.effective_chat.id, action="upload_video"
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
 
     # The gate already decided upload; the real bytes are still checked after the
@@ -406,13 +412,11 @@ async def _upload_resolved_video(
                     HtmlMessage(sender=sender)
                     .text("Queued, waiting for a free download slot...")
                     .render(),
-                    parse_mode=PARSE_MODE_HTML,
                 )
 
             async with download_slot(user_id, on_wait=_notify_queued):
                 await status_msg.edit_text(
                     HtmlMessage(sender=sender).text("Downloading video...").render(),
-                    parse_mode=PARSE_MODE_HTML,
                 )
                 video_path = await loop.run_in_executor(
                     None,
@@ -428,7 +432,6 @@ async def _upload_resolved_video(
                 HtmlMessage(sender=sender)
                 .text(f"Video download failed: {redact(str(exc))}")
                 .render(),
-                parse_mode=PARSE_MODE_HTML,
             )
             return
 
@@ -440,13 +443,12 @@ async def _upload_resolved_video(
 
         await status_msg.edit_text(
             HtmlMessage(sender=sender).text("Uploading video...").render(),
-            parse_mode=PARSE_MODE_HTML,
         )
         try:
             await context.bot.send_chat_action(
                 chat_id=update.effective_chat.id, action="upload_video"
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
         width, height, duration = await loop.run_in_executor(
             None, probe_video_dimensions, video_path
@@ -457,7 +459,6 @@ async def _upload_resolved_video(
             "chat_id": update.effective_chat.id,
             "supports_streaming": True,
             "caption": caption,
-            "parse_mode": PARSE_MODE_HTML,
         }
         if width is not None:
             kwargs["width"] = width
@@ -467,8 +468,7 @@ async def _upload_resolved_video(
             kwargs["duration"] = int(float(duration))
 
         try:
-            with open(video_path, "rb") as video_file:
-                await context.bot.send_video(video=video_file, **kwargs)
+            await context.bot.send_video(video=FSInputFile(video_path), **kwargs)
         except Exception as exc:
             logger.exception("Failed to send video")
             await set_reaction(update.message, REACTION_FAILED)
@@ -476,7 +476,6 @@ async def _upload_resolved_video(
                 HtmlMessage(sender=sender)
                 .text(f"Failed to upload video: {redact(str(exc))}")
                 .render(),
-                parse_mode=PARSE_MODE_HTML,
             )
             return
         await _charge_preview(update)
@@ -486,7 +485,7 @@ async def _upload_resolved_video(
 
 
 async def decide_delivery(
-    update: TelegramUpdate, video: Video, sender: Optional[str]
+    update: TelegramUpdate, video: Video, sender: str | None
 ) -> Delivery:
     """The one delivery gate: matcha decides upload-or-card from RBAC and the cap.
 
@@ -525,6 +524,7 @@ async def decide_delivery(
     await send_video_card(
         update, video, sender, _card_reason(decision.reason, video, preview_access)
     )
+    await set_reaction(update.message, REACTION_DONE)
     return decision
 
 
@@ -532,7 +532,7 @@ async def deliver_video(
     update: TelegramUpdate,
     context: TelegramContext,
     video: Video,
-    sender: Optional[str],
+    sender: str | None,
 ) -> None:
     """Gate, then deliver: the generic path for a link the bot resolved itself."""
     decision = await decide_delivery(update, video, sender)
@@ -581,12 +581,12 @@ async def media_message_handler(
     if text != message.text:
         object.__setattr__(message, "text", text)
 
-    from daphne.pixiv import contains_pixiv_link, handle_pixiv_links
-    from daphne.twitter import contains_twitter_link, handle_twitter_links
     from daphne.bluesky import contains_bluesky_link, handle_bluesky_links
-    from daphne.instagram import contains_instagram_link, handle_instagram_links
-    from daphne.tiktok import contains_tiktok_link, handle_tiktok_links
     from daphne.booru import contains_booru_link, handle_booru_links
+    from daphne.instagram import contains_instagram_link, handle_instagram_links
+    from daphne.pixiv import contains_pixiv_link, handle_pixiv_links
+    from daphne.tiktok import contains_tiktok_link, handle_tiktok_links
+    from daphne.twitter import contains_twitter_link, handle_twitter_links
 
     is_twitter = contains_twitter_link(message.text)
     is_pixiv = contains_pixiv_link(message.text)
@@ -639,7 +639,7 @@ async def media_message_handler(
                 text = (
                     HtmlMessage().text(f"Permission denied: {access.reason}").render()
                 )
-            await update.message.reply_text(text, parse_mode=PARSE_MODE_HTML)
+            await update.message.reply_text(text)
             return
 
         await set_reaction(message, REACTION_WORKING)
@@ -647,7 +647,6 @@ async def media_message_handler(
         sender = sender_attribution(update.effective_user)
         status_msg = await update.message.reply_text(
             HtmlMessage(sender=sender).text("Fetching video metadata...").render(),
-            parse_mode=PARSE_MODE_HTML,
         )
 
         loop = asyncio.get_running_loop()
@@ -662,7 +661,6 @@ async def media_message_handler(
                     f"{reason_text(Reason.RATE_LIMITED)} Your original link was kept."
                 )
                 .render(),
-                parse_mode=PARSE_MODE_HTML,
             )
             return
         except Unreadable as exc:
@@ -673,7 +671,6 @@ async def media_message_handler(
                 HtmlMessage(sender=sender)
                 .text(f"{reason_text(exc.reason)} Your original link was kept.")
                 .render(),
-                parse_mode=PARSE_MODE_HTML,
             )
             return
         except bilibili.PartOutOfRangeError as exc:
@@ -685,7 +682,6 @@ async def media_message_handler(
                 HtmlMessage(sender=sender)
                 .text(f"{exc}. Your original link was kept.")
                 .render(),
-                parse_mode=PARSE_MODE_HTML,
             )
             return
         except Exception:
@@ -695,7 +691,6 @@ async def media_message_handler(
                 HtmlMessage(sender=sender)
                 .text("Video metadata fetch failed.")
                 .render(),
-                parse_mode=PARSE_MODE_HTML,
             )
             return
 
@@ -753,7 +748,7 @@ async def _run_card_download(
     video: Video,
     user_id: int,
     chat_id: int,
-    sender: Optional[str],
+    sender: str | None,
 ) -> None:
     # Acknowledge the callback query immediately to avoid loading animation on button
     await query.answer()
@@ -763,10 +758,9 @@ async def _run_card_download(
     try:
         await query.edit_message_text(
             HtmlMessage(sender=sender).text("Preparing download...").render(),
-            parse_mode=PARSE_MODE_HTML,
             reply_markup=None,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
 
     loop = asyncio.get_running_loop()
@@ -779,18 +773,16 @@ async def _run_card_download(
                     f"Video exceeds Telegram's 2GiB upload limit (size: {size / (1024 * 1024 * 1024):.2f} GiB)."
                 )
                 .render(),
-                parse_mode=PARSE_MODE_HTML,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
         return
 
     try:
         await query.edit_message_text(
             HtmlMessage(sender=sender).text("Downloading video...").render(),
-            parse_mode=PARSE_MODE_HTML,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
 
     with tempfile.TemporaryDirectory() as out_dir:
@@ -802,9 +794,8 @@ async def _run_card_download(
                         HtmlMessage(sender=sender)
                         .text("Queued, waiting for a free download slot...")
                         .render(),
-                        parse_mode=PARSE_MODE_HTML,
                     )
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
                     logger.warning(
                         "Best-effort Telegram call failed: %s", failure_reason(exc)
                     )
@@ -825,11 +816,11 @@ async def _run_card_download(
                 .render()
             )
             try:
-                await query.edit_message_text(failure, parse_mode=PARSE_MODE_HTML)
+                await query.edit_message_text(failure)
             except Exception:
                 logger.exception("Could not show the download failure on the card")
                 if query.message:
-                    await query.message.reply_text(failure, parse_mode=PARSE_MODE_HTML)
+                    await query.message.reply_text(failure)
             return
 
         file_size = os.path.getsize(video_path)
@@ -841,9 +832,8 @@ async def _run_card_download(
                         f"Downloaded video file size ({file_size / (1024 * 1024 * 1024):.2f} GiB) exceeds Telegram's 2GiB limit."
                     )
                     .render(),
-                    parse_mode=PARSE_MODE_HTML,
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Best-effort Telegram call failed: %s", failure_reason(exc)
                 )
@@ -852,14 +842,13 @@ async def _run_card_download(
         try:
             await query.edit_message_text(
                 HtmlMessage(sender=sender).text("Uploading video...").render(),
-                parse_mode=PARSE_MODE_HTML,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
 
         try:
             await context.bot.send_chat_action(chat_id=chat_id, action="upload_video")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
 
         width, height, duration = await loop.run_in_executor(
@@ -871,7 +860,6 @@ async def _run_card_download(
             "chat_id": chat_id,
             "supports_streaming": True,
             "caption": caption,
-            "parse_mode": PARSE_MODE_HTML,
         }
         if width is not None:
             kwargs["width"] = width
@@ -881,8 +869,7 @@ async def _run_card_download(
             kwargs["duration"] = int(float(duration))
 
         try:
-            with open(video_path, "rb") as video_file:
-                await context.bot.send_video(video=video_file, **kwargs)
+            await context.bot.send_video(video=FSInputFile(video_path), **kwargs)
         except Exception as exc:
             logger.exception("Failed to send video")
             try:
@@ -890,9 +877,8 @@ async def _run_card_download(
                     HtmlMessage(sender=sender)
                     .text(f"Failed to upload video: {redact(str(exc))}")
                     .render(),
-                    parse_mode=PARSE_MODE_HTML,
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Best-effort Telegram call failed: %s", failure_reason(exc)
                 )
@@ -901,14 +887,14 @@ async def _run_card_download(
     # Delete the status card message on success
     try:
         await query.message.delete()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
 
     # Attempt to delete the original message containing the link if it was replied to
     try:
         if query.message and query.message.reply_to_message:
             await query.message.reply_to_message.delete()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Best-effort Telegram call failed: %s", failure_reason(exc))
 
 

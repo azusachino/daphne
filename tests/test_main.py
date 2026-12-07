@@ -22,9 +22,9 @@ class TestBotLifecycle(unittest.IsolatedAsyncioTestCase):
                 "register_bot_commands",
                 new=AsyncMock(side_effect=RuntimeError("registration failed")),
             ),
+            self.assertRaisesRegex(RuntimeError, "registration failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "registration failed"):
-                await main_module.run_bot()
+            await main_module.run_bot()
 
         bot.session.close.assert_awaited_once_with()
         dispatcher.start_polling.assert_not_awaited()

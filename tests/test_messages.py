@@ -83,6 +83,26 @@ class TestMessages(unittest.TestCase):
         self.assertEqual(author_tag("waterloo_intern"), "waterloo_intern")
         self.assertEqual(author_tag("The New York Times"), "the_new_york_times")
 
+    def test_expandable_text_wraps_long_multiline_or_always(self):
+        short = HtmlMessage().expandable_text("hello <world>").blocks
+        self.assertEqual(short, ["hello &lt;world&gt;"])
+
+        empty = HtmlMessage().expandable_text("").expandable_text(None).blocks
+        self.assertEqual(empty, [])
+
+        long_chars = HtmlMessage().expandable_text("a" * 241).blocks
+        self.assertEqual(
+            long_chars, [f"<blockquote expandable>{'a' * 241}</blockquote>"]
+        )
+
+        multiline = HtmlMessage().expandable_text("1\n2\n3\n4\n5").blocks
+        self.assertEqual(
+            multiline, ["<blockquote expandable>1\n2\n3\n4\n5</blockquote>"]
+        )
+
+        forced = HtmlMessage().expandable_text("short", always=True).blocks
+        self.assertEqual(forced, ["<blockquote expandable>short</blockquote>"])
+
 
 if __name__ == "__main__":
     unittest.main()

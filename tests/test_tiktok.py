@@ -23,7 +23,7 @@ class TestTikTokHandler(unittest.IsolatedAsyncioTestCase):
         client_context = MagicMock()
         client_context.__aenter__ = AsyncMock(return_value=client)
         client_context.__aexit__ = AsyncMock(return_value=None)
-        return patch("daphne.tiktok.httpx.AsyncClient", return_value=client_context)
+        return patch("daphne.tiktok.httpx2.AsyncClient", return_value=client_context)
 
     async def test_failed_fallback_does_not_delete_original(self):
         with (

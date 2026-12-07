@@ -107,7 +107,7 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get = AsyncMock(side_effect=[pixiv_response])
 
-        with patch("daphne.pixiv.httpx.AsyncClient", return_value=client):
+        with patch("daphne.pixiv.httpx2.AsyncClient", return_value=client):
             client.__aenter__ = AsyncMock(return_value=client)
             client.__aexit__ = AsyncMock(return_value=None)
             info = await fetch_artwork_info("123")
@@ -126,7 +126,7 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get = AsyncMock(side_effect=[failed, failed, success])
 
-        with patch("daphne.pixiv.httpx.AsyncClient", return_value=client):
+        with patch("daphne.pixiv.httpx2.AsyncClient", return_value=client):
             client.__aenter__ = AsyncMock(return_value=client)
             client.__aexit__ = AsyncMock(return_value=None)
             content, url = await fetch_pixiv_image(
@@ -142,14 +142,16 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get = AsyncMock(side_effect=[failed, failed, failed, failed, success])
 
-        with patch("daphne.pixiv.httpx.AsyncClient", return_value=client):
+        with patch("daphne.pixiv.httpx2.AsyncClient", return_value=client):
             client.__aenter__ = AsyncMock(return_value=client)
             client.__aexit__ = AsyncMock(return_value=None)
             content, url = await fetch_pixiv_image(
                 "123",
                 [
-                    "https://i.pximg.net/c/250x250_80_a2/custom-thumb/"
-                    "img/2026/09/08/19/16/11/123_p0_custom1200.jpg"
+                    (
+                        "https://i.pximg.net/c/250x250_80_a2/custom-thumb/"
+                        "img/2026/09/08/19/16/11/123_p0_custom1200.jpg"
+                    )
                 ],
                 page=0,
             )
@@ -163,14 +165,16 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get = AsyncMock(side_effect=[failed, failed, failed, success])
 
-        with patch("daphne.pixiv.httpx.AsyncClient", return_value=client):
+        with patch("daphne.pixiv.httpx2.AsyncClient", return_value=client):
             client.__aenter__ = AsyncMock(return_value=client)
             client.__aexit__ = AsyncMock(return_value=None)
             content, url = await fetch_pixiv_image(
                 "123",
                 [
-                    "https://i.pximg.net/c/250x250_80_a2/custom-thumb/"
-                    "img/2026/09/08/19/16/11/123_p1_custom1200.jpg"
+                    (
+                        "https://i.pximg.net/c/250x250_80_a2/custom-thumb/"
+                        "img/2026/09/08/19/16/11/123_p1_custom1200.jpg"
+                    )
                 ],
                 page=1,
             )
@@ -202,7 +206,7 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get = AsyncMock(side_effect=[pixiv_response])
 
-        with patch("daphne.pixiv.httpx.AsyncClient", return_value=client):
+        with patch("daphne.pixiv.httpx2.AsyncClient", return_value=client):
             client.__aenter__ = AsyncMock(return_value=client)
             client.__aexit__ = AsyncMock(return_value=None)
             info = await fetch_artwork_info("149428101")
@@ -210,12 +214,16 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             info.image_urls,
             [
-                "https://i.pximg.net/c/250x250_80_a2/"
-                "custom-thumb/img/2026/09/08/19/16/11/"
-                "149428101-hash_p0_custom1200.jpg",
-                "https://i.pximg.net/c/250x250_80_a2/"
-                "custom-thumb/img/2026/09/08/19/16/11/"
-                "149428101-hash_p1_custom1200.jpg",
+                (
+                    "https://i.pximg.net/c/250x250_80_a2/"
+                    "custom-thumb/img/2026/09/08/19/16/11/"
+                    "149428101-hash_p0_custom1200.jpg"
+                ),
+                (
+                    "https://i.pximg.net/c/250x250_80_a2/"
+                    "custom-thumb/img/2026/09/08/19/16/11/"
+                    "149428101-hash_p1_custom1200.jpg"
+                ),
             ],
         )
         self.assertEqual(info.page_count, 2)
@@ -407,6 +415,7 @@ class TestPixivRestrictedRouting(unittest.IsolatedAsyncioTestCase):
             await handle_pixiv_links(update, context)
         primary.assert_not_called()
         context.bot.send_photo.assert_awaited_once()
+        self.assertTrue(context.bot.send_photo.await_args.kwargs["has_spoiler"])
         update.message.reply_text.assert_not_called()
 
     async def test_restricted_work_without_a_login_says_so(self):

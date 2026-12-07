@@ -2,12 +2,8 @@ import html
 import re
 import unicodedata
 from importlib.metadata import PackageNotFoundError, version
-from typing import Optional
 
 from matcha import Reason
-
-
-PARSE_MODE_HTML = "HTML"
 
 # Pixiv artworks especially can carry a dozen+ tags; past this count, collapse
 # them into a tap-to-expand blockquote instead of a wall of hashtags.
@@ -35,7 +31,7 @@ def slugify_tag(value: object) -> str:
     return re.sub(r"\W+", "_", text).strip("_").lower()
 
 
-def author_tag(value: object) -> Optional[str]:
+def author_tag(value: object) -> str | None:
     """
     Returns a hashtag-safe slug for an author/uploader name, or None when
     there's no usable author (missing, empty, the "unknown" placeholder
@@ -73,10 +69,10 @@ def bot_version() -> str:
     try:
         return version("daphne")
     except PackageNotFoundError:
-        return "0.5.1"
+        return "0.6.1"
 
 
-def sender_attribution(user) -> Optional[str]:
+def sender_attribution(user) -> str | None:
     if not user:
         return None
     if getattr(user, "username", None):
@@ -87,7 +83,7 @@ def sender_attribution(user) -> Optional[str]:
     return None
 
 
-def append_footer(body: str, sender: Optional[str] = None) -> str:
+def append_footer(body: str, sender: str | None = None) -> str:
     lines = [body.rstrip()]
     parts = [f"<code>daphne v{bot_version()}</code>"]
     if sender:
@@ -98,21 +94,43 @@ def append_footer(body: str, sender: Optional[str] = None) -> str:
 
 
 class HtmlMessage:
-    def __init__(self, sender: Optional[str] = None):
+    def __init__(self, sender: str | None = None):
         self.blocks: list[str] = []
         self.sender = sender
 
-    def title(self, value: object) -> "HtmlMessage":
+    def title(self, value: object) -> HtmlMessage:
         if value is not None and value != "":
             self.blocks.append(f"<b>{escape_html(value)}</b>")
         return self
 
-    def text(self, value: object) -> "HtmlMessage":
+    def text(self, value: object) -> HtmlMessage:
         if value is not None and value != "":
             self.blocks.append(escape_html(value))
         return self
 
-    def fields(self, *items: tuple[str, object]) -> "HtmlMessage":
+    def expandable_text(
+        self,
+        value: object,
+        *,
+        threshold_chars: int = 240,
+        threshold_lines: int = 4,
+        always: bool = False,
+    ) -> HtmlMessage:
+        if value is None or value == "":
+            return self
+        text = str(value)
+        escaped = escape_html(text)
+        if (
+            always
+            or len(text) > threshold_chars
+            or text.count("\n") + 1 > threshold_lines
+        ):
+            self.blocks.append(f"<blockquote expandable>{escaped}</blockquote>")
+        else:
+            self.blocks.append(escaped)
+        return self
+
+    def fields(self, *items: tuple[str, object]) -> HtmlMessage:
         lines = []
         for label, value in items:
             if value is None or value == "":
@@ -123,14 +141,14 @@ class HtmlMessage:
             self.blocks.append("\n".join(lines))
         return self
 
-    def raw(self, html_value: str) -> "HtmlMessage":
+    def raw(self, html_value: str) -> HtmlMessage:
         """Appends a block that is already-safe HTML (pieces pre-escaped by the
         caller), bypassing text()'s whole-string escaping."""
         if html_value:
             self.blocks.append(html_value)
         return self
 
-    def link(self, url: str, label: Optional[str] = None) -> "HtmlMessage":
+    def link(self, url: str, label: str | None = None) -> HtmlMessage:
         if not url:
             return self
         escaped_url = escape_html(url)
@@ -138,7 +156,7 @@ class HtmlMessage:
         self.blocks.append(f'<a href="{escaped_url}">{escaped_label}</a>')
         return self
 
-    def links(self, *urls: str) -> "HtmlMessage":
+    def links(self, *urls: str) -> HtmlMessage:
         lines = []
         for url in urls:
             if not url:
@@ -149,7 +167,7 @@ class HtmlMessage:
             self.blocks.append("\n".join(lines))
         return self
 
-    def tags(self, *tags: str) -> "HtmlMessage":
+    def tags(self, *tags: str) -> HtmlMessage:
         normalized = []
         seen = set()
         for tag in tags:
@@ -175,12 +193,12 @@ class HtmlMessage:
 
 def render_html_message(
     *,
-    title: Optional[str] = None,
-    text: Optional[str] = None,
-    fields: Optional[list[tuple[str, object]]] = None,
-    links: Optional[list[str]] = None,
-    tags: Optional[list[str]] = None,
-    sender: Optional[str] = None,
+    title: str | None = None,
+    text: str | None = None,
+    fields: list[tuple[str, object]] | None = None,
+    links: list[str] | None = None,
+    tags: list[str] | None = None,
+    sender: str | None = None,
 ) -> str:
     msg = HtmlMessage(sender=sender).title(title).text(text)
     if fields:

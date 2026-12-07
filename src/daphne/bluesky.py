@@ -1,10 +1,10 @@
-import re
 import logging
-import httpx
-from typing import Optional, Tuple, List
-from daphne.tg import TelegramContext, TelegramUpdate, failure_reason
+import re
 
-from daphne.messages import HtmlMessage, PARSE_MODE_HTML, sender_attribution
+import httpx2
+
+from daphne.messages import HtmlMessage, sender_attribution
+from daphne.tg import TelegramContext, TelegramUpdate, failure_reason
 from daphne.twitter import extract_hashtags, send_photos, try_delete_message
 
 logger = logging.getLogger(__name__)
@@ -29,9 +29,8 @@ async def _report_failure(message, context, chat_id, sender, stage: str) -> None
         await context.bot.send_message(
             chat_id=chat_id,
             text=HtmlMessage(sender=sender).text(text).render(),
-            parse_mode=PARSE_MODE_HTML,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Bluesky failure reply could not be sent: %s", failure_reason(exc)
         )
@@ -48,18 +47,18 @@ def contains_bluesky_link(text: str) -> bool:
     return bool(BSKY_REGEX.search(text))
 
 
-def extract_bluesky_link(text: str) -> Optional[Tuple[str, str]]:
+def extract_bluesky_link(text: str) -> tuple[str, str] | None:
     match = BSKY_REGEX.search(text)
     if match:
         return match.group(1), match.group(2)
     return None
 
 
-async def resolve_handle(handle: str) -> Optional[str]:
+async def resolve_handle(handle: str) -> str | None:
     url = f"{PUBLIC_API_BASE}/com.atproto.identity.resolveHandle"
     params = {"handle": handle}
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             resp = await client.get(url, params=params, timeout=10.0)
             if resp.status_code == 200:
                 data = resp.json()
@@ -70,17 +69,17 @@ async def resolve_handle(handle: str) -> Optional[str]:
                     handle,
                     resp.status_code,
                 )
-    except Exception as e:
-        logger.exception("Error resolving Bluesky handle %s: %s", handle, e)
+    except Exception:
+        logger.exception("Error resolving Bluesky handle %s", handle)
     return None
 
 
-async def fetch_post_thread(did: str, post_id: str) -> Optional[dict]:
+async def fetch_post_thread(did: str, post_id: str) -> dict | None:
     uri = f"at://{did}/app.bsky.feed.post/{post_id}"
     url = f"{PUBLIC_API_BASE}/app.bsky.feed.getPostThread"
     params = {"uri": uri}
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             resp = await client.get(url, params=params, timeout=10.0)
             if resp.status_code == 200:
                 return resp.json()
@@ -88,12 +87,12 @@ async def fetch_post_thread(did: str, post_id: str) -> Optional[dict]:
                 logger.warning(
                     "Bluesky getPostThread failed for %s: %s", uri, resp.status_code
                 )
-    except Exception as e:
-        logger.exception("Error fetching Bluesky thread %s: %s", uri, e)
+    except Exception:
+        logger.exception("Error fetching Bluesky thread %s", uri)
     return None
 
 
-def extract_media_from_embed(embed: dict) -> Tuple[List[str], Optional[str]]:
+def extract_media_from_embed(embed: dict) -> tuple[list[str], str | None]:
     if not embed:
         return [], None
 
@@ -117,21 +116,21 @@ def build_bluesky_caption(
     url: str,
     author_name: str,
     author_handle: str,
-    sender: Optional[str],
+    sender: str | None,
 ) -> str:
     tags = ["bluesky"]
     for tag in extract_hashtags(text):
         if tag != "bluesky":
             tags.append(tag)
 
-    if len(text) > 900:
-        text = text[:900] + "..."
+    if len(text) > 700:
+        text = text[:700] + "..."
 
     title = f"{author_name} (@{author_handle})"
     return (
         HtmlMessage(sender=sender)
         .title(title)
-        .text(text or None)
+        .expandable_text(text or None)
         .link(url, "🔗 Source (Bluesky)")
         .tags(*tags)
         .render()
@@ -155,7 +154,7 @@ async def handle_bluesky_links(
     # 1. Trigger photo upload indicator
     try:
         await context.bot.send_chat_action(chat_id=chat_id, action="upload_photo")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Bluesky upload action failed: %s", failure_reason(exc))
 
     sender = sender_attribution(update.effective_user)
@@ -209,9 +208,8 @@ async def handle_bluesky_links(
                     chat_id,
                     photo_urls,
                     caption,
-                    parse_mode=PARSE_MODE_HTML,
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Bluesky photo send failed: %s", failure_reason(exc))
             await _report_failure(message, context, chat_id, sender, "send")
     elif video_url:

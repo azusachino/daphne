@@ -1,12 +1,14 @@
 import unittest
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from daphne.bluesky import (
+    build_bluesky_caption,
     contains_bluesky_link,
     extract_bluesky_link,
     extract_media_from_embed,
-    build_bluesky_caption,
+    fetch_post_thread,
     handle_bluesky_links,
+    resolve_handle,
 )
 
 
@@ -171,6 +173,18 @@ class TestBlueskyFailureReporting(unittest.IsolatedAsyncioTestCase):
         )
         update.message.delete.assert_not_called()
 
+    def test_long_bluesky_caption_is_truncated_at_700_and_expandable(self):
+        long_text = "x" * 750
+        caption = build_bluesky_caption(
+            long_text,
+            "https://bsky.app/profile/a/post/1",
+            "Alice",
+            "a.bsky.social",
+            None,
+        )
+        self.assertIn(f"<blockquote expandable>{'x' * 700}...</blockquote>", caption)
+        self.assertNotIn("x" * 701, caption)
+
     async def test_failed_photo_send_is_reported_not_raised(self):
         context = MagicMock()
         context.bot.send_chat_action = AsyncMock()
@@ -201,6 +215,32 @@ class TestBlueskyFailureReporting(unittest.IsolatedAsyncioTestCase):
             await handle_bluesky_links(update, context)
         react.assert_awaited_once()
         update.message.delete.assert_not_called()
+
+    async def test_resolve_handle_null_json_returns_none(self):
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = None
+        client = AsyncMock()
+        client.get = AsyncMock(return_value=resp)
+        cm = MagicMock()
+        cm.__aenter__ = AsyncMock(return_value=client)
+        cm.__aexit__ = AsyncMock(return_value=False)
+        with patch("daphne.bluesky.httpx2.AsyncClient", return_value=cm):
+            self.assertIsNone(await resolve_handle("alice.bsky.social"))
+
+    async def test_fetch_post_thread_null_json_or_unexpected_error_returns_none(self):
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = None
+        client = AsyncMock()
+        client.get = AsyncMock(return_value=resp)
+        cm = MagicMock()
+        cm.__aenter__ = AsyncMock(return_value=client)
+        cm.__aexit__ = AsyncMock(return_value=False)
+        with patch("daphne.bluesky.httpx2.AsyncClient", return_value=cm):
+            self.assertIsNone(await fetch_post_thread("did:plc:x", "123"))
+
+        client.get = AsyncMock(side_effect=TypeError("unexpected"))
+        with patch("daphne.bluesky.httpx2.AsyncClient", return_value=cm):
+            self.assertIsNone(await fetch_post_thread("did:plc:x", "123"))
 
 
 class TestBlueskyStageReplies(unittest.IsolatedAsyncioTestCase):
@@ -261,3 +301,15 @@ class TestBlueskyStageReplies(unittest.IsolatedAsyncioTestCase):
             "Could not convert", context.bot.send_message.await_args.kwargs["text"]
         )
         update.message.delete.assert_not_called()
+
+    def test_long_bluesky_caption_is_truncated_at_700_and_expandable(self):
+        long_text = "x" * 750
+        caption = build_bluesky_caption(
+            long_text,
+            "https://bsky.app/profile/a/post/1",
+            "Alice",
+            "a.bsky.social",
+            None,
+        )
+        self.assertIn(f"<blockquote expandable>{'x' * 700}...</blockquote>", caption)
+        self.assertNotIn("x" * 701, caption)

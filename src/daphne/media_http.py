@@ -2,7 +2,7 @@
 
 import asyncio
 
-import httpx
+import httpx2
 
 from daphne.doh import check_public_url
 
@@ -12,7 +12,7 @@ class MediaTooLarge(ValueError):
 
 
 async def content_length(
-    client: httpx.AsyncClient, url: str, *, headers=None, timeout=10.0
+    client: httpx2.AsyncClient, url: str, *, headers=None, timeout=10.0
 ) -> int | None:
     """A file's byte size from a HEAD request, when the source states it.
 
@@ -29,7 +29,7 @@ async def content_length(
         resp = await client.head(
             url, headers=headers, follow_redirects=True, timeout=timeout
         )
-    except httpx.HTTPError:
+    except httpx2.HTTPError:
         return None
     if resp.status_code != 200:
         return None

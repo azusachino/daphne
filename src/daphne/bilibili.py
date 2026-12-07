@@ -3,7 +3,7 @@
 `matcha.platforms.bilibili` owns the grammar (``WorkRef`` and the one canonical URL), the
 request descriptions (`view`, `playurl`, `finger/spi`, `GenWebTicket`, b23 expansion), the
 payload parsers and the error vocabulary. This module is the I/O half: it runs those
-requests with httpx, keeps the visitor session alive, backs off when Bilibili applies risk
+requests with httpx2, keeps the visitor session alive, backs off when Bilibili applies risk
 control, muxes the two DASH tracks with ffmpeg and keeps the short-lived mp4 cache.
 
 `x/web-interface/view` is the metadata source (owner, cover, total duration, the parts and
@@ -30,19 +30,19 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from typing import Any, Iterator, Optional
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-import httpx
-
+import httpx2
 from matcha import ApiError, Reason, Request, Session, Stream, StreamPlan, WorkRef
 from matcha import bilibili as api
 from matcha.errors import MatchaError, NeedsExpansionError
-from matcha.link import cache_key, canonical_url as _canonical_url
+from matcha.link import cache_key, with_expanded
+from matcha.link import canonical_url as _canonical_url
 from matcha.link import parse as _parse
-from matcha.link import with_expanded
 from matcha.types import MediaInfo
 
 from daphne.tg import failure_reason
@@ -100,7 +100,7 @@ class Media:
     canonical_url: str
     info: MediaInfo
     # ``None`` means the plan could not be priced; the caller shows a card instead.
-    plan: Optional[StreamPlan]
+    plan: StreamPlan | None
 
 
 def describe_error(exc: BaseException) -> str:
@@ -132,11 +132,11 @@ def reason_for(exc: BaseException) -> Reason:
 
 
 @contextmanager
-def _open(client: Optional[httpx.Client]) -> Iterator[httpx.Client]:
+def _open(client: httpx2.Client | None) -> Iterator[httpx2.Client]:
     if client is not None:
         yield client
         return
-    with httpx.Client(follow_redirects=False, timeout=REQUEST_TIMEOUT) as owned:
+    with httpx2.Client(follow_redirects=False, timeout=REQUEST_TIMEOUT) as owned:
         yield owned
 
 
@@ -149,10 +149,10 @@ def _with_session(request: Request) -> Request:
     return replace(request, cookies={**cookies, **dict(request.cookies)})
 
 
-def _send(client: httpx.Client, request: Request) -> httpx.Response:
+def _send(client: httpx2.Client, request: Request) -> httpx2.Response:
     """Perform one request description, with its cookies scoped to bilibili.com."""
     headers = dict(request.headers)
-    # httpx deprecates per-request cookies, so the description's cookies go into the
+    # httpx2 deprecates per-request cookies, so the description's cookies go into the
     # client's jar, scoped to the site they came from (never the media CDN).
     for name, value in request.cookies.items():
         client.cookies.set(name, value, domain=".bilibili.com", path="/")
@@ -167,7 +167,7 @@ def _send(client: httpx.Client, request: Request) -> httpx.Response:
 
 
 def _perform(
-    client: httpx.Client, request: Request, *, session: bool = False
+    client: httpx2.Client, request: Request, *, session: bool = False
 ) -> dict[str, Any]:
     """Perform a request description and decode its body, backing off on risk control.
 
@@ -202,19 +202,19 @@ def _perform(
     raise RateLimitedError("Bilibili kept rate-limiting this video; try again later")
 
 
-def _visitor_cookies(client: httpx.Client) -> dict[str, str]:
+def _visitor_cookies(client: httpx2.Client) -> dict[str, str]:
     """Visitor cookies from `finger/spi`, plus the ticket when Bilibili issues one."""
     spi = _perform(client, api.spi_request())
     ticket = None
     try:
         ticket = _perform(client, api.ticket_request(int(time.time())))
-    except (httpx.HTTPError, ValueError, RateLimitedError) as exc:
+    except (httpx2.HTTPError, ValueError, RateLimitedError) as exc:
         # The ticket is optional; the spi cookies alone often answer for view and playurl.
         logger.info("Bilibili ticket request failed: %s", describe_error(exc))
     return api.visitor_session(spi, ticket)
 
 
-def _ensure_visitor_session(client: httpx.Client, force: bool = False) -> None:
+def _ensure_visitor_session(client: httpx2.Client, force: bool = False) -> None:
     """Cache the visitor cookies, reusing the shared session while it is fresh.
 
     The lock guards only the shared state. The network calls run outside it, so one slow
@@ -229,7 +229,13 @@ def _ensure_visitor_session(client: httpx.Client, force: bool = False) -> None:
     if cookies is None:
         try:
             cookies = _visitor_cookies(client)
-        except (httpx.HTTPError, BilibiliError, KeyError, TypeError, ValueError) as exc:
+        except (
+            httpx2.HTTPError,
+            BilibiliError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ) as exc:
             # Carry on without cookies; the API may still answer, and the next call retries.
             logger.info("Bilibili visitor setup failed: %s", describe_error(exc))
             cookies = None
@@ -242,7 +248,7 @@ def _cookies() -> dict[str, str]:
         return dict(_session["cookies"] or {})
 
 
-def _expand_short_link(client: httpx.Client, ref: WorkRef) -> WorkRef:
+def _expand_short_link(client: httpx2.Client, ref: WorkRef) -> WorkRef:
     """Follow a b23.tv share link by hand until it names a bilibili.com work."""
     current = ref
     for _ in range(3):
@@ -266,7 +272,7 @@ def _expand_short_link(client: httpx.Client, ref: WorkRef) -> WorkRef:
     raise BilibiliError("b23.tv link redirected too many times")
 
 
-def _ref(client: Optional[httpx.Client], url: str) -> WorkRef:
+def _ref(client: httpx2.Client | None, url: str) -> WorkRef:
     """The WorkRef a pasted or canonical link names. Only matcha parses identity."""
     ref = _parse(url)
     if ref is None or ref.platform != "bilibili":
@@ -304,7 +310,7 @@ def _check_part(ref: WorkRef, info: MediaInfo) -> None:
         )
 
 
-def _part_cid(ref: WorkRef, info: MediaInfo) -> Optional[int]:
+def _part_cid(ref: WorkRef, info: MediaInfo) -> int | None:
     """The cid worth pricing, or ``None`` when daphne must not price this selection.
 
     ``MediaInfo.cid`` falls back to the body's own top-level cid only when the body
@@ -318,7 +324,7 @@ def _part_cid(ref: WorkRef, info: MediaInfo) -> Optional[int]:
     return info.cid
 
 
-def _view(client: httpx.Client, ref: WorkRef) -> MediaInfo:
+def _view(client: httpx2.Client, ref: WorkRef) -> MediaInfo:
     """Read `x/web-interface/view`: metadata and the parts' cids, through matcha."""
     body = _perform(client, api.view_request(ref, Session(_cookies())), session=True)
     info = api.parse_view(body, ref, canonical=_canonical(ref))
@@ -326,7 +332,7 @@ def _view(client: httpx.Client, ref: WorkRef) -> MediaInfo:
     return info
 
 
-def _plan(client: httpx.Client, ref: WorkRef, info: MediaInfo) -> StreamPlan:
+def _plan(client: httpx2.Client, ref: WorkRef, info: MediaInfo) -> StreamPlan:
     """Price the DASH download with `fnval=4048`, before any byte moves.
 
     The cid is authoritative and comes from ``MediaInfo.cid``: matcha's description sends
@@ -340,7 +346,7 @@ def _plan(client: httpx.Client, ref: WorkRef, info: MediaInfo) -> StreamPlan:
     return api.parse_playurl(body, duration_s=info.duration_s)
 
 
-def resolve_media(url: str, client: Optional[httpx.Client] = None) -> Media:
+def resolve_media(url: str, client: httpx2.Client | None = None) -> Media:
     """Identity, published metadata and a priced plan for one link.
 
     A plan that cannot be priced is not an error: the caller shows a card instead of
@@ -356,7 +362,7 @@ def resolve_media(url: str, client: Optional[httpx.Client] = None) -> Media:
         else:
             try:
                 plan = _plan(open_client, ref, info)
-            except (ApiError, BilibiliError, httpx.HTTPError) as exc:
+            except (ApiError, BilibiliError, httpx2.HTTPError) as exc:
                 # A refused or unreachable plan is a card, not a failure.
                 logger.info("Bilibili plan unavailable: %s", describe_error(exc))
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
@@ -369,7 +375,7 @@ def resolve_media(url: str, client: Optional[httpx.Client] = None) -> Media:
     return Media(ref=ref, canonical_url=_canonical(ref), info=info, plan=plan)
 
 
-def canonical_url(url: str, client: Optional[httpx.Client] = None) -> str:
+def canonical_url(url: str, client: httpx2.Client | None = None) -> str:
     """The ``www.bilibili.com/video/...`` link for a work, with ``?p=`` for later parts.
 
     Expands b23.tv short links. Canonical links need no request, so passing one again is
@@ -379,7 +385,7 @@ def canonical_url(url: str, client: Optional[httpx.Client] = None) -> str:
 
 
 def _stream_to_file(
-    client: httpx.Client, url: str, dest: str, headers: dict[str, str]
+    client: httpx2.Client, url: str, dest: str, headers: dict[str, str]
 ) -> None:
     """Write one CDN response to ``dest``, within the time limit and the size cap."""
     from daphne.doh import check_public_url
@@ -388,7 +394,7 @@ def _stream_to_file(
     written = 0
     current = url
     live_transport = isinstance(
-        getattr(client, "_transport", None), httpx.HTTPTransport
+        getattr(client, "_transport", None), httpx2.HTTPTransport
     )
     for _ in range(4):
         parsed = urlsplit(current)
@@ -430,9 +436,9 @@ def _stream_to_file(
 
 
 def _download_stream(
-    client: httpx.Client, stream: Stream, dest: str, headers: dict[str, str]
+    client: httpx2.Client, stream: Stream, dest: str, headers: dict[str, str]
 ) -> None:
-    last_error: Optional[BaseException] = None
+    last_error: BaseException | None = None
     for url in (stream.url, *stream.backup_urls):
         if not url:
             continue
@@ -440,7 +446,7 @@ def _download_stream(
             _stream_to_file(client, url, dest, headers)
             if os.path.getsize(dest) > 0:
                 return
-        except (httpx.HTTPError, BilibiliError) as exc:
+        except (httpx2.HTTPError, BilibiliError) as exc:
             last_error = exc
             logger.info("Bilibili media host failed: %s", describe_error(exc))
     if last_error is not None:
@@ -453,6 +459,7 @@ def _download_stream(
 def _ffmpeg(args: list[str]) -> None:
     res = subprocess.run(
         ["ffmpeg", "-v", "error", "-y", *args],
+        check=False,
         capture_output=True,
         text=True,
         timeout=600,
@@ -462,7 +469,7 @@ def _ffmpeg(args: list[str]) -> None:
         raise BilibiliError(f"ffmpeg failed: {lines[-1] if lines else res.returncode}")
 
 
-def _download_plan(client: httpx.Client, ref: WorkRef) -> StreamPlan:
+def _download_plan(client: httpx2.Client, ref: WorkRef) -> StreamPlan:
     """The plan a download needs: streams for both tracks, and the headers to ask for them.
 
     It is re-read here instead of being threaded down from the card: signed CDN URLs
@@ -476,7 +483,7 @@ def _download_plan(client: httpx.Client, ref: WorkRef) -> StreamPlan:
     return plan
 
 
-def _from_cache(key: str, out_dir: str, name: str) -> Optional[str]:
+def _from_cache(key: str, out_dir: str, name: str) -> str | None:
     if not _cache_dir_ok():
         return None
     source = os.path.join(CACHE_DIR, f"{key}.mp4")
@@ -561,7 +568,7 @@ def _stem(ref: WorkRef) -> str:
     return f"{ref.work_id}-p{ref.part}" if ref.part else ref.work_id
 
 
-def cached_video(url: str, out_dir: str) -> Optional[str]:
+def cached_video(url: str, out_dir: str) -> str | None:
     """A finished mp4 for this work and part from the disk cache, copied into ``out_dir``."""
     try:
         ref = _ref(None, url)
@@ -591,7 +598,7 @@ def store_video(url: str, path: str) -> None:
 
 
 def download_native_video(
-    url: str, out_dir: str, client: Optional[httpx.Client] = None
+    url: str, out_dir: str, client: httpx2.Client | None = None
 ) -> str:
     """Download a Bilibili video as one mp4 in ``out_dir`` and return its path."""
     os.makedirs(out_dir, exist_ok=True)

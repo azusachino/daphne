@@ -1,14 +1,14 @@
 import contextlib
+import json
+import logging
 import os
+import random
 import re
 import signal
 import subprocess
-import random
-import logging
-import json
 import time
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
-from typing import Callable, Tuple, Optional
+from collections.abc import Callable
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from daphne import bilibili
 from daphne.doh import check_public_url
@@ -99,8 +99,8 @@ VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".flv", ".mov", ".m4v", ".ts")
 _INTERMEDIATE_RE = re.compile(r"\.f\d+\.[^.]+$")
 
 
-def _largest_file(out_dir: str, exts: tuple[str, ...]) -> Optional[str]:
-    best: Optional[str] = None
+def _largest_file(out_dir: str, exts: tuple[str, ...]) -> str | None:
+    best: str | None = None
     best_size = -1
     for root, _, files in os.walk(out_dir):
         for name in files:
@@ -118,7 +118,7 @@ def _largest_file(out_dir: str, exts: tuple[str, ...]) -> Optional[str]:
     return best
 
 
-def scan_largest_media_file(out_dir: str) -> Optional[str]:
+def scan_largest_media_file(out_dir: str) -> str | None:
     return _largest_file(out_dir, VIDEO_EXTS)
 
 
@@ -187,7 +187,7 @@ def _run_cmd(cmd: list[str]) -> tuple[bool, str]:
     except subprocess.TimeoutExpired:
         logger.warning("Command timed out after 300s")
         return False, "timed out"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Command could not start; reason=%s", type(exc).__name__)
         return False, str(exc)
     if code != 0:
@@ -206,20 +206,26 @@ def _run_cmd(cmd: list[str]) -> tuple[bool, str]:
 _FAILURE_PATTERNS: list[tuple[str, str]] = [
     (
         "No supported JavaScript runtime",
-        "YouTube extraction needs a JavaScript runtime that isn't installed on "
-        "the server yet — this is a known server-side issue, not a problem "
-        "with your link.",
+        (
+            "YouTube extraction needs a JavaScript runtime that isn't installed on "
+            "the server yet — this is a known server-side issue, not a problem "
+            "with your link."
+        ),
     ),
     (
         "solving failed",
-        "YouTube's JS challenge solver couldn't fetch its solver script "
-        "(likely blocked network access to GitHub from the server) — this is "
-        "a known server-side issue, not a problem with your link.",
+        (
+            "YouTube's JS challenge solver couldn't fetch its solver script "
+            "(likely blocked network access to GitHub from the server) — this is "
+            "a known server-side issue, not a problem with your link."
+        ),
     ),
     (
         "Sign in to confirm",
-        "The platform is asking for a bot/login check that yt-dlp can't pass "
-        "right now — try again later.",
+        (
+            "The platform is asking for a bot/login check that yt-dlp can't pass "
+            "right now — try again later."
+        ),
     ),
     ("Private video", "This video is private."),
     (
@@ -228,8 +234,10 @@ _FAILURE_PATTERNS: list[tuple[str, str]] = [
     ),
     (
         "HTTP Error 403",
-        "The platform blocked this download (403 Forbidden) — may be "
-        "temporary rate-limiting or a blocked format.",
+        (
+            "The platform blocked this download (403 Forbidden) — may be "
+            "temporary rate-limiting or a blocked format."
+        ),
     ),
 ]
 
@@ -249,14 +257,14 @@ def _classify_failure(engine_errors: list[str]) -> str:
 DURATION_COMPLETE_RATIO = 0.95
 
 
-def probe_video_duration(file_path: str) -> Optional[int]:
+def probe_video_duration(file_path: str) -> int | None:
     _, _, duration = probe_video_dimensions(file_path)
     return duration
 
 
 def _is_complete(
-    actual: Optional[int],
-    expected_duration: Optional[float],
+    actual: int | None,
+    expected_duration: float | None,
     next_step: str = "Retrying yt-dlp",
 ) -> bool:
     """
@@ -362,7 +370,7 @@ def _run_yutto(args: list[str]) -> str:
     return ANSI_ESCAPE.sub("", stdout + stderr)
 
 
-def yutto_fetch(url: str, out_dir: str) -> tuple[str, Optional[int]]:
+def yutto_fetch(url: str, out_dir: str) -> tuple[str, int | None]:
     """Fetch a Bilibili link with yutto into ``out_dir``.
 
     Returns the file and its probed duration. Success is judged by the file, because yutto
@@ -417,7 +425,7 @@ def _canonical_bilibili(url: str) -> str:
     """
     try:
         return bilibili.canonical_url(url)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Bilibili link could not be canonicalised; using its tracking-free form: %s",
             bilibili.describe_error(exc),
@@ -428,7 +436,7 @@ def _canonical_bilibili(url: str) -> str:
 def _run_bilibili_chain(
     engines: list[tuple[str, Callable[[str], str]]],
     out_dir: str,
-    expected_duration: Optional[float] = None,
+    expected_duration: float | None = None,
 ) -> tuple[str, bool]:
     """Run the Bilibili engines in order and return the first complete file.
 
@@ -438,7 +446,7 @@ def _run_bilibili_chain(
     moves on, and no new engine starts once BILIBILI_CHAIN_BUDGET_SECONDS has passed.
     """
     deadline = time.monotonic() + BILIBILI_CHAIN_BUDGET_SECONDS
-    best_path: Optional[str] = None
+    best_path: str | None = None
     best_duration = -1
     for name, run in engines:
         if time.monotonic() > deadline:
@@ -452,7 +460,7 @@ def _run_bilibili_chain(
             # The other engines reach the same host, so they would only add to the limit.
             logger.warning("Bilibili %s engine was rate-limited: %s", name, exc)
             raise RuntimeError(BILIBILI_RATE_LIMITED) from exc
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             # Our own RuntimeErrors carry curated text; anything else gets a URL-free reason.
             reason = (
                 str(exc)
@@ -510,7 +518,7 @@ def _lux_video(url: str, out_dir: str) -> str:
 
 
 def _download_bilibili_video(
-    url: str, out_dir: str, expected_duration: Optional[float]
+    url: str, out_dir: str, expected_duration: float | None
 ) -> str:
     """The Bilibili video chain: disk cache, native player API, yt-dlp, you-get, lux, yutto.
 
@@ -539,7 +547,7 @@ def _download_bilibili_video(
 
 
 def download_video(
-    url: str, out_dir: str, expected_duration: Optional[float] = None
+    url: str, out_dir: str, expected_duration: float | None = None
 ) -> str:
     os.makedirs(out_dir, exist_ok=True)
     if is_bilibili_url(url):
@@ -556,7 +564,7 @@ def download_video(
 
     # Track the longest result across attempts so that, if none is verifiably
     # complete, we still return the best partial rather than failing outright.
-    best_path: Optional[str] = None
+    best_path: str | None = None
     best_duration = -1.0
     attempt_errors: list[str] = []
 
@@ -589,7 +597,7 @@ def download_video(
 
 def probe_video_dimensions(
     file_path: str,
-) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+) -> tuple[int | None, int | None, int | None]:
     cmd = [
         "ffprobe",
         "-v",
@@ -628,7 +636,7 @@ def probe_video_dimensions(
                 pass
 
         return w, h, d
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Error probing video dimensions for {file_path}: {e}")
         return None, None, None
 
@@ -675,14 +683,14 @@ def fetch_ytdlp_metadata(url: str) -> dict:
                     else None
                 ),
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(
                 "Failed to fetch video metadata via yt-dlp: %s", type(e).__name__
             )
     return {}
 
 
-def fetch_instagram_fallback_media(url: str) -> Optional[dict]:
+def fetch_instagram_fallback_media(url: str) -> dict | None:
     """
     Fallback for Instagram posts parth-dl couldn't read. yt-dlp's own
     Instagram extractor normally raises "There is no video in this post"
@@ -706,7 +714,7 @@ def fetch_instagram_fallback_media(url: str) -> Optional[dict]:
         code, stdout, _ = run_tool(cmd, 30.0)
         if code != 0:
             raise RuntimeError(f"yt-dlp exited with {code}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Instagram yt-dlp fallback failed: %s", type(e).__name__)
         return None
 
@@ -768,7 +776,7 @@ def format_video_caption(
     duration: str,
     url: str,
     platform: str,
-    sender: Optional[str] = None,
+    sender: str | None = None,
 ) -> str:
     source_tag = f"#{platform}"
     platform_icons = {

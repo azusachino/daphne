@@ -3,8 +3,8 @@ from unittest.mock import patch
 
 from matcha import (
     ApiError,
-    Card,
     Capabilities,
+    Card,
     MediaInfo,
     Reason,
     StreamPlan,
@@ -144,9 +144,9 @@ class TestResolveChain(unittest.TestCase):
                 side_effect=ApiError(-404, "啥都木有"),
             ),
             patch("daphne.downloader.fetch_ytdlp_metadata", return_value={}),
+            self.assertRaises(Unreadable) as caught,
         ):
-            with self.assertRaises(Unreadable) as caught:
-                resolve(BILI)
+            resolve(BILI)
         self.assertIs(caught.exception.reason, Reason.NOT_FOUND)
 
     def test_risk_control_stops_the_chain_before_yt_dlp(self):
@@ -156,9 +156,9 @@ class TestResolveChain(unittest.TestCase):
                 side_effect=bilibili.RateLimitedError("risk control"),
             ),
             patch("daphne.downloader.fetch_ytdlp_metadata") as ytdlp,
+            self.assertRaises(bilibili.RateLimitedError),
         ):
-            with self.assertRaises(bilibili.RateLimitedError):
-                resolve(BILI)
+            resolve(BILI)
         ytdlp.assert_not_called()
 
     def test_an_out_of_range_part_is_never_retried_with_yt_dlp(self):
@@ -172,11 +172,9 @@ class TestResolveChain(unittest.TestCase):
                 ),
             ),
             patch("daphne.downloader.fetch_ytdlp_metadata") as ytdlp,
+            self.assertRaisesRegex(bilibili.PartOutOfRangeError, "has 2 parts, not 9"),
         ):
-            with self.assertRaisesRegex(
-                bilibili.PartOutOfRangeError, "has 2 parts, not 9"
-            ):
-                resolve(BILI + "?p=9")
+            resolve(BILI + "?p=9")
         ytdlp.assert_not_called()
 
     def test_youtube_is_read_by_yt_dlp_alone(self):
