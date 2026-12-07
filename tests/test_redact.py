@@ -67,7 +67,7 @@ class TestRedaction(unittest.TestCase):
         logger.handlers, logger.propagate = [handler], False
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            logger.warning("needs %s and %s", "one")  # wrong arg count must surface
+            logger.warning("needs %s and %s", "one")  # noqa: PLE1206  # wrong arg count must surface
         self.assertIn("Logging error", err.getvalue())
 
     def test_install_covers_child_loggers_on_the_root_handler(self):

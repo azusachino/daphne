@@ -1,11 +1,11 @@
 import unittest
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from daphne.bluesky import (
+    build_bluesky_caption,
     contains_bluesky_link,
     extract_bluesky_link,
     extract_media_from_embed,
-    build_bluesky_caption,
     handle_bluesky_links,
 )
 

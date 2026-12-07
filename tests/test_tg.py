@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
@@ -85,7 +85,7 @@ class TestTelegramBoundary(unittest.IsolatedAsyncioTestCase):
     async def test_dispatcher_feeds_native_update_to_compatibility_handler(self):
         message = Message(
             message_id=1,
-            date=datetime.now(timezone.utc),
+            date=datetime.now(UTC),
             chat=Chat(id=7, type="private"),
             from_user=User(id=9, is_bot=False, first_name="Test"),
             text="/start",
@@ -107,7 +107,7 @@ class TestTelegramBoundary(unittest.IsolatedAsyncioTestCase):
     async def test_dispatcher_logs_unhandled_handler_errors(self):
         message = Message(
             message_id=1,
-            date=datetime.now(timezone.utc),
+            date=datetime.now(UTC),
             chat=Chat(id=7, type="private"),
             from_user=User(id=9, is_bot=False, first_name="Test"),
             text="/start",

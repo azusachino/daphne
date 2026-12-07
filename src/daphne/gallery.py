@@ -57,6 +57,6 @@ def download_gallery(
         logger.warning(
             "gallery-dl failed with exit code %s. stderr: %s", e.returncode, e.stderr
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Failed to run gallery-dl: %s", e)
     return scan_images(out_dir)

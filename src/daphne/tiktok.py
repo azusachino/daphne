@@ -1,14 +1,17 @@
-import re
-import os
-import httpx2
-import tempfile
+import asyncio
 import logging
-from daphne.tg import TelegramContext, TelegramUpdate, failure_reason
+import os
+import re
+import tempfile
 
-from daphne.messages import sender_attribution
-from daphne.twitter import try_delete_message
-from daphne.downloader import probe_video_dimensions, format_video_caption
+import httpx2
+from aiogram.types import FSInputFile
+
+from daphne.downloader import format_video_caption, probe_video_dimensions
 from daphne.media_http import MediaTooLarge, stream_media
+from daphne.messages import sender_attribution
+from daphne.tg import TelegramContext, TelegramUpdate, failure_reason
+from daphne.twitter import try_delete_message
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +57,7 @@ async def handle_tiktok_links(update: TelegramUpdate, context: TelegramContext) 
     # 1. Trigger visual feedback action
     try:
         await context.bot.send_chat_action(chat_id=chat_id, action="upload_video")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("TikTok upload action failed: %s", failure_reason(exc))
 
     # 2. Query TikWM API
@@ -100,6 +103,8 @@ async def handle_tiktok_links(update: TelegramUpdate, context: TelegramContext) 
                     if video_url:
                         # Local imports: bot.py imports this module's handler, so the
                         # dependency is resolved at call time to avoid a cycle.
+                        from matcha import Upload
+
                         from daphne.bot import (
                             _charge_preview,
                             _size_reason,
@@ -109,7 +114,6 @@ async def handle_tiktok_links(update: TelegramUpdate, context: TelegramContext) 
                         )
                         from daphne.config import upload_cap_bytes
                         from daphne.video import from_metadata
-                        from matcha import Upload
 
                         # TikWM reports the file size, so the delivery gate decides
                         # before any media byte streams: over-limit or preview-denied
@@ -145,7 +149,9 @@ async def handle_tiktok_links(update: TelegramUpdate, context: TelegramContext) 
                             )
                             try:
                                 async with download_slot(user_id):
-                                    with open(video_path, "wb") as f:
+                                    with await asyncio.to_thread(
+                                        open, video_path, "wb"
+                                    ) as f:
                                         await stream_media(
                                             client,
                                             video_url,
@@ -185,8 +191,9 @@ async def handle_tiktok_links(update: TelegramUpdate, context: TelegramContext) 
                             if duration is not None:
                                 kwargs["duration"] = int(float(duration))
 
-                            with open(video_path, "rb") as video_file:
-                                await context.bot.send_video(video=video_file, **kwargs)
+                            await context.bot.send_video(
+                                video=FSInputFile(video_path), **kwargs
+                            )
                             await _charge_preview(update)
                             success = True
                 else:
@@ -197,8 +204,8 @@ async def handle_tiktok_links(update: TelegramUpdate, context: TelegramContext) 
                     )
             else:
                 logger.warning("TikWM API HTTP error status: %s", resp.status_code)
-    except Exception as e:
-        logger.exception("Failed to fetch TikTok video from TikWM: %s", e)
+    except Exception:
+        logger.exception("Failed to fetch TikTok video from TikWM")
 
     # TikWM failed somewhere. If the video was already priced and approved by
     # the gate, its bytes (or the upload) failed: card it -- the Download button

@@ -9,6 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx2
+from matcha import ApiError, Reason
+from matcha.errors import NeedsExpansionError
 
 from daphne import bilibili
 from daphne.bilibili import (
@@ -24,8 +26,6 @@ from daphne.bilibili import (
     resolve_media,
     store_video,
 )
-from matcha import ApiError, Reason
-from matcha.errors import NeedsExpansionError
 
 SPI = {"code": 0, "data": {"b_3": "buvid3-test", "b_4": "buvid4-test", "b_nut": "1"}}
 TICKET = {"code": 0, "data": {"ticket": "ticket-test"}}
@@ -348,15 +348,16 @@ class TestRiskControl(BilibiliTestCase):
 
     def test_gives_up_after_all_retries(self):
         fake = FakeBilibili(view_statuses=[412] * 10)
-        with patch("daphne.bilibili.time.sleep"):
-            with self.assertRaisesRegex(RateLimitedError, "rate-limiting"):
-                resolve_media(URL, client=fake.client())
+        with (
+            patch("daphne.bilibili.time.sleep"),
+            self.assertRaisesRegex(RateLimitedError, "rate-limiting"),
+        ):
+            resolve_media(URL, client=fake.client())
 
     def test_a_platform_code_is_not_retried(self):
         fake = FakeBilibili(view_body={"code": -10403, "message": "premium"})
-        with patch("daphne.bilibili.time.sleep") as sleep:
-            with self.assertRaises(ApiError):
-                resolve_media(URL, client=fake.client())
+        with patch("daphne.bilibili.time.sleep") as sleep, self.assertRaises(ApiError):
+            resolve_media(URL, client=fake.client())
         sleep.assert_not_called()
 
 
@@ -577,9 +578,11 @@ class TestLimitsAndCacheRules(BilibiliTestCase):
         out_dir = tempfile.mkdtemp(prefix="bili-out-")
         self.addCleanup(shutil.rmtree, out_dir, True)
         fake = FakeBilibili(media={"v": b"x" * 100, "a": b"y" * 4})
-        with patch.object(bilibili, "MAX_STREAM_BYTES", 10):
-            with self.assertRaisesRegex(BilibiliError, "larger than the 2 GiB limit"):
-                download_native_video(URL, out_dir, client=fake.client())
+        with (
+            patch.object(bilibili, "MAX_STREAM_BYTES", 10),
+            self.assertRaisesRegex(BilibiliError, "larger than the 2 GiB limit"),
+        ):
+            download_native_video(URL, out_dir, client=fake.client())
 
     def test_stream_past_the_time_limit_is_refused(self):
         out_dir = tempfile.mkdtemp(prefix="bili-out-")

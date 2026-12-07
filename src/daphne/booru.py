@@ -10,7 +10,6 @@ import logging
 import os
 import re
 import tempfile
-from typing import Optional
 from urllib.parse import unquote, urlsplit
 
 import httpx2
@@ -41,7 +40,7 @@ BOORU_POST_RE = re.compile(
 )
 
 
-def extract_booru_url(text: str) -> Optional[str]:
+def extract_booru_url(text: str) -> str | None:
     match = BOORU_POST_RE.search(text or "")
     return match.group(0) if match else None
 
@@ -66,7 +65,7 @@ USER_AGENT = f"daphne/{bot_version()}"
 
 
 def _direct_moebooru_images(
-    site: str, post_id: str, client: Optional[httpx2.Client] = None
+    site: str, post_id: str, client: httpx2.Client | None = None
 ) -> tuple[list[tuple[bytes, str]], bool]:
     owned = client is None
     client = client or httpx2.Client(
@@ -140,7 +139,7 @@ async def handle_booru_links(update: TelegramUpdate, context: TelegramContext) -
             images, has_spoiler = await loop.run_in_executor(
                 None, _download_images, url
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Booru download failed: %s", failure_reason(exc))
         images, has_spoiler = [], False
 
@@ -167,7 +166,7 @@ async def handle_booru_links(update: TelegramUpdate, context: TelegramContext) -
             caption,
             has_spoiler=has_spoiler,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Booru upload failed: %s", failure_reason(exc))
         await set_reaction(message, REACTION_FAILED)
         return

@@ -1,28 +1,27 @@
 import asyncio
 import json
-import os
-import tempfile
 import logging
+import os
 import re
+import tempfile
 import unicodedata
 from dataclasses import dataclass
-from typing import Optional
 from urllib.parse import urlparse, urlunparse
 
 import httpx2
-from daphne.tg import (
-    TelegramContext,
-    TelegramUpdate,
-    send_image_groups,
-    failure_reason,
-)
 
+from daphne.gallery import download_gallery
 from daphne.messages import (
     HtmlMessage,
     bot_version,
     sender_attribution,
 )
-from daphne.gallery import download_gallery
+from daphne.tg import (
+    TelegramContext,
+    TelegramUpdate,
+    failure_reason,
+    send_image_groups,
+)
 from daphne.twitter import try_delete_message
 
 logger = logging.getLogger(__name__)
@@ -59,13 +58,13 @@ def _clean_url_token(value: str) -> str:
     return value.strip("`\"',(").rstrip(".,!?;:)]}")
 
 
-def _is_pixiv_host(hostname: Optional[str]) -> bool:
+def _is_pixiv_host(hostname: str | None) -> bool:
     if not hostname:
         return False
     return hostname == "pixiv.net" or hostname.endswith(".pixiv.net")
 
 
-def extract_pixiv_id(text: str) -> Optional[str]:
+def extract_pixiv_id(text: str) -> str | None:
     for token in text.split():
         clean = _clean_url_token(token)
         parsed = urlparse(clean)
@@ -86,7 +85,7 @@ def extract_pixiv_id(text: str) -> Optional[str]:
     return None
 
 
-def extract_pixiv_url(text: str) -> Optional[str]:
+def extract_pixiv_url(text: str) -> str | None:
     for token in text.split():
         clean = _clean_url_token(token)
         parsed = urlparse(clean)
@@ -95,7 +94,7 @@ def extract_pixiv_url(text: str) -> Optional[str]:
     return None
 
 
-def to_telegram_tag(tag: str) -> Optional[str]:
+def to_telegram_tag(tag: str) -> str | None:
     raw = unicodedata.normalize("NFKC", tag.strip()).lstrip("#")
     sanitized = re.sub(r"[^\w]+", "_", raw).strip("_")
     sanitized = re.sub(r"_+", "_", sanitized)
@@ -141,7 +140,7 @@ def _master_pixiv_url(url: str, page: int) -> str:
     return urlunparse(parsed._replace(path=path))
 
 
-async def fetch_artwork_info(artwork_id: str) -> Optional[PixivInfo]:
+async def fetch_artwork_info(artwork_id: str) -> PixivInfo | None:
     headers = {"User-Agent": USER_AGENT}
     async with httpx2.AsyncClient() as client:
         try:
@@ -240,8 +239,8 @@ def _image_filename(url: str, index: int) -> str:
 def build_caption(
     original_url: str,
     pixiv_cat_url: str = "",
-    info: Optional[PixivInfo] = None,
-    sender: Optional[str] = None,
+    info: PixivInfo | None = None,
+    sender: str | None = None,
     remaining_images: int = 0,
 ) -> str:
     message = HtmlMessage(sender=sender)
@@ -264,7 +263,7 @@ def build_caption(
 
 
 async def _fetch_primary(
-    artwork_id: str, info: Optional[PixivInfo]
+    artwork_id: str, info: PixivInfo | None
 ) -> tuple[list[tuple[bytes, str]], int]:
     """The CDN route: pixiv.cat, then Pixiv's own files. Raises ValueError when nothing works."""
     if info and info.page_count > 1:
@@ -323,7 +322,7 @@ def _gallery_fallback_sync(artwork_id: str) -> list[tuple[bytes, str]]:
 
 
 async def _gallery_images(
-    artwork_id: str, info: Optional[PixivInfo], user_id: int
+    artwork_id: str, info: PixivInfo | None, user_id: int
 ) -> tuple[list[tuple[bytes, str]], int]:
     """The login fallback, inside the download slots. Returns the images and how many are left."""
     from daphne.bot import download_slot
@@ -334,7 +333,7 @@ async def _gallery_images(
             images = await loop.run_in_executor(
                 None, _gallery_fallback_sync, artwork_id
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Pixiv login fallback failed for %s: %s", artwork_id, failure_reason(exc)
         )
@@ -359,7 +358,7 @@ async def handle_pixiv_links(update: TelegramUpdate, context: TelegramContext) -
         await context.bot.send_chat_action(
             chat_id=message.chat_id, action="upload_photo"
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Pixiv upload action failed: %s", failure_reason(exc))
 
     original_url = (
@@ -409,7 +408,7 @@ async def handle_pixiv_links(update: TelegramUpdate, context: TelegramContext) -
             caption,
             has_spoiler=restricted,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Pixiv image upload failed for %s: %s", artwork_id, exc)
         await set_reaction(message, REACTION_FAILED)
         return

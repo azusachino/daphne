@@ -30,19 +30,19 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from typing import Any, Iterator, Optional
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx2
-
 from matcha import ApiError, Reason, Request, Session, Stream, StreamPlan, WorkRef
 from matcha import bilibili as api
 from matcha.errors import MatchaError, NeedsExpansionError
-from matcha.link import cache_key, canonical_url as _canonical_url
+from matcha.link import cache_key, with_expanded
+from matcha.link import canonical_url as _canonical_url
 from matcha.link import parse as _parse
-from matcha.link import with_expanded
 from matcha.types import MediaInfo
 
 from daphne.tg import failure_reason
@@ -100,7 +100,7 @@ class Media:
     canonical_url: str
     info: MediaInfo
     # ``None`` means the plan could not be priced; the caller shows a card instead.
-    plan: Optional[StreamPlan]
+    plan: StreamPlan | None
 
 
 def describe_error(exc: BaseException) -> str:
@@ -132,7 +132,7 @@ def reason_for(exc: BaseException) -> Reason:
 
 
 @contextmanager
-def _open(client: Optional[httpx2.Client]) -> Iterator[httpx2.Client]:
+def _open(client: httpx2.Client | None) -> Iterator[httpx2.Client]:
     if client is not None:
         yield client
         return
@@ -272,7 +272,7 @@ def _expand_short_link(client: httpx2.Client, ref: WorkRef) -> WorkRef:
     raise BilibiliError("b23.tv link redirected too many times")
 
 
-def _ref(client: Optional[httpx2.Client], url: str) -> WorkRef:
+def _ref(client: httpx2.Client | None, url: str) -> WorkRef:
     """The WorkRef a pasted or canonical link names. Only matcha parses identity."""
     ref = _parse(url)
     if ref is None or ref.platform != "bilibili":
@@ -310,7 +310,7 @@ def _check_part(ref: WorkRef, info: MediaInfo) -> None:
         )
 
 
-def _part_cid(ref: WorkRef, info: MediaInfo) -> Optional[int]:
+def _part_cid(ref: WorkRef, info: MediaInfo) -> int | None:
     """The cid worth pricing, or ``None`` when daphne must not price this selection.
 
     ``MediaInfo.cid`` falls back to the body's own top-level cid only when the body
@@ -346,7 +346,7 @@ def _plan(client: httpx2.Client, ref: WorkRef, info: MediaInfo) -> StreamPlan:
     return api.parse_playurl(body, duration_s=info.duration_s)
 
 
-def resolve_media(url: str, client: Optional[httpx2.Client] = None) -> Media:
+def resolve_media(url: str, client: httpx2.Client | None = None) -> Media:
     """Identity, published metadata and a priced plan for one link.
 
     A plan that cannot be priced is not an error: the caller shows a card instead of
@@ -375,7 +375,7 @@ def resolve_media(url: str, client: Optional[httpx2.Client] = None) -> Media:
     return Media(ref=ref, canonical_url=_canonical(ref), info=info, plan=plan)
 
 
-def canonical_url(url: str, client: Optional[httpx2.Client] = None) -> str:
+def canonical_url(url: str, client: httpx2.Client | None = None) -> str:
     """The ``www.bilibili.com/video/...`` link for a work, with ``?p=`` for later parts.
 
     Expands b23.tv short links. Canonical links need no request, so passing one again is
@@ -438,7 +438,7 @@ def _stream_to_file(
 def _download_stream(
     client: httpx2.Client, stream: Stream, dest: str, headers: dict[str, str]
 ) -> None:
-    last_error: Optional[BaseException] = None
+    last_error: BaseException | None = None
     for url in (stream.url, *stream.backup_urls):
         if not url:
             continue
@@ -459,6 +459,7 @@ def _download_stream(
 def _ffmpeg(args: list[str]) -> None:
     res = subprocess.run(
         ["ffmpeg", "-v", "error", "-y", *args],
+        check=False,
         capture_output=True,
         text=True,
         timeout=600,
@@ -482,7 +483,7 @@ def _download_plan(client: httpx2.Client, ref: WorkRef) -> StreamPlan:
     return plan
 
 
-def _from_cache(key: str, out_dir: str, name: str) -> Optional[str]:
+def _from_cache(key: str, out_dir: str, name: str) -> str | None:
     if not _cache_dir_ok():
         return None
     source = os.path.join(CACHE_DIR, f"{key}.mp4")
@@ -567,7 +568,7 @@ def _stem(ref: WorkRef) -> str:
     return f"{ref.work_id}-p{ref.part}" if ref.part else ref.work_id
 
 
-def cached_video(url: str, out_dir: str) -> Optional[str]:
+def cached_video(url: str, out_dir: str) -> str | None:
     """A finished mp4 for this work and part from the disk cache, copied into ``out_dir``."""
     try:
         ref = _ref(None, url)
@@ -597,7 +598,7 @@ def store_video(url: str, path: str) -> None:
 
 
 def download_native_video(
-    url: str, out_dir: str, client: Optional[httpx2.Client] = None
+    url: str, out_dir: str, client: httpx2.Client | None = None
 ) -> str:
     """Download a Bilibili video as one mp4 in ``out_dir`` and return its path."""
     os.makedirs(out_dir, exist_ok=True)

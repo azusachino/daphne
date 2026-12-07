@@ -1,11 +1,11 @@
+import argparse
 import asyncio
+import logging
 import os
 import sys
-import logging
-import argparse
 
-from daphne.redact import install_redaction
 from daphne.downloader import warm_up_tools
+from daphne.redact import install_redaction
 
 # Setup basic logging
 logging.basicConfig(
@@ -48,8 +48,8 @@ load_env_file(".env")
 load_env_file(os.path.expanduser("~/.config/daphne/daphne.env"))
 
 # Import remaining modules after loading environment variables
-from daphne.bot import build_dispatcher, register_bot_commands  # noqa: E402
-from daphne.tg import build_bot  # noqa: E402
+from daphne.bot import build_dispatcher, register_bot_commands
+from daphne.tg import build_bot
 
 
 async def run_bot() -> None:

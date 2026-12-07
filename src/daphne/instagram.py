@@ -1,18 +1,18 @@
 import asyncio
-import re
-import os
-import httpx2
-import tempfile
 import logging
+import os
+import re
+import tempfile
+
+import httpx2
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import FSInputFile, InputMediaVideo
 
-from daphne.tg import TelegramContext, TelegramUpdate
-
-from daphne.messages import HtmlMessage, author_tag, sender_attribution
-from daphne.twitter import send_photos, try_delete_message
 from daphne.downloader import probe_video_dimensions
 from daphne.media_http import MediaTooLarge, stream_media
+from daphne.messages import HtmlMessage, author_tag, sender_attribution
+from daphne.tg import TelegramContext, TelegramUpdate, failure_reason
+from daphne.twitter import send_photos, try_delete_message
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ async def send_carousel_media(bot, chat_id, videos, caption, update, photos=()):
             for index, video in enumerate(videos):
                 path = os.path.join(directory, f"{index}.mp4")
                 try:
-                    with open(path, "wb") as output:
+                    with await asyncio.to_thread(open, path, "wb") as output:
                         # Already verified public by the pricing HEAD.
                         await stream_media(
                             client,
@@ -134,8 +134,8 @@ async def handle_instagram_links(
     # 1. Trigger visual feedback action
     try:
         await context.bot.send_chat_action(chat_id=chat_id, action="upload_photo")
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Instagram upload action failed: %s", failure_reason(exc))
 
     # 2. Extract media metadata via parth-dl
     clean_url = url.split("?")[0]
@@ -150,8 +150,8 @@ async def handle_instagram_links(
         data = await asyncio.get_running_loop().run_in_executor(
             None, extractor.extract, clean_url
         )
-    except Exception as e:
-        logger.exception("Failed to extract Instagram media via parth-dl: %s", e)
+    except Exception:
+        logger.exception("Failed to extract Instagram media via parth-dl")
         data = None
 
     if not data:
@@ -230,6 +230,8 @@ async def handle_instagram_links(
         videos = []
         # Local imports: bot.py imports this module's handler, resolved at call
         # time to avoid the cycle.
+        from matcha import Upload
+
         from daphne.bot import (
             REACTION_FAILED,
             decide_delivery,
@@ -238,7 +240,6 @@ async def handle_instagram_links(
         )
         from daphne.media_http import content_length
         from daphne.video import from_metadata
-        from matcha import Upload
 
         try:
             for entry in entries:
@@ -348,6 +349,8 @@ async def handle_instagram_links(
 
             # Local imports: bot.py imports this module's handler, resolved at
             # call time to avoid the cycle.
+            from matcha import Upload
+
             from daphne.bot import (
                 _charge_preview,
                 _size_reason,
@@ -356,9 +359,8 @@ async def handle_instagram_links(
                 send_video_card,
             )
             from daphne.config import upload_cap_bytes
-            from daphne.video import from_metadata
-            from matcha import Upload
             from daphne.media_http import content_length
+            from daphne.video import from_metadata
 
             # Price the direct file before downloading it: a HEAD gives the byte
             # size when the CDN states one, and the delivery gate decides
@@ -390,8 +392,8 @@ async def handle_instagram_links(
                 await context.bot.send_chat_action(
                     chat_id=chat_id, action="upload_video"
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Instagram upload action failed: %s", failure_reason(exc))
 
             # Download video bytes to a temporary directory
             with tempfile.TemporaryDirectory() as out_dir:
@@ -403,17 +405,19 @@ async def handle_instagram_links(
                     from daphne.bot import download_slot
 
                     user_id = update.effective_user.id if update.effective_user else 0
-                    async with download_slot(user_id):
-                        async with httpx2.AsyncClient() as client:
-                            with open(video_path, "wb") as f:
-                                # Already verified public by the pricing HEAD.
-                                await stream_media(
-                                    client,
-                                    video_url,
-                                    f,
-                                    upload_cap_bytes(),
-                                    verify_public=False,
-                                )
+                    async with (
+                        download_slot(user_id),
+                        httpx2.AsyncClient() as client,
+                    ):
+                        with await asyncio.to_thread(open, video_path, "wb") as f:
+                            # Already verified public by the pricing HEAD.
+                            await stream_media(
+                                client,
+                                video_url,
+                                f,
+                                upload_cap_bytes(),
+                                verify_public=False,
+                            )
                     logger.info(
                         "Instagram handler: video download completed. File size: %d bytes",
                         os.path.getsize(video_path),
@@ -430,9 +434,9 @@ async def handle_instagram_links(
                         _size_reason(video.estimated_bytes or 0),
                     )
                     return
-                except Exception as exc:
+                except Exception:
                     logger.exception(
-                        "Failed to download Instagram video from direct URL: %s", exc
+                        "Failed to download Instagram video from direct URL"
                     )
                     # The gate already approved this priced video; the direct bytes
                     # failed. Card it -- the Download button runs the full pipeline
@@ -468,8 +472,7 @@ async def handle_instagram_links(
                 if duration is not None:
                     kwargs["duration"] = int(float(duration))
 
-                with open(video_path, "rb") as video_file:
-                    await context.bot.send_video(video=video_file, **kwargs)
+                await context.bot.send_video(video=FSInputFile(video_path), **kwargs)
                 await _charge_preview(update)
                 success = True
 

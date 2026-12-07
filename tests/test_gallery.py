@@ -1,10 +1,10 @@
 import os
-import tempfile
 import shutil
+import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
-from daphne.gallery import scan_images, download_gallery
+from daphne.gallery import download_gallery, scan_images
 
 
 class TestGallery(unittest.TestCase):

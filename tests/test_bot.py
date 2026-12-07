@@ -3,14 +3,16 @@ import os
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from matcha import Card, MediaInfo, Policy, Reason, StreamPlan
+
 from daphne import bot as bot_module
 from daphne.bot import (
     _upload_resolved_video,
     extract_video_url,
     help_command,
-    start_command,
-    log_update,
     log_handler,
+    log_update,
+    start_command,
 )
 from daphne.config import (
     load_config,
@@ -19,7 +21,6 @@ from daphne.config import (
 )
 from daphne.rbac import RbacService, get_rbac_config_path
 from daphne.video import Video
-from matcha import Card, MediaInfo, Policy, Reason, StreamPlan
 
 BILI = "https://www.bilibili.com/video/BV1abc"
 
@@ -102,17 +103,21 @@ class TestPathsAndXDG(unittest.TestCase):
         load_config.cache_clear()
 
     def test_rbac_cwd_fallback(self):
-        with patch.dict(os.environ, {}, clear=True):
-            with patch("os.path.exists", lambda path: path == "rbac.toml"):
-                self.assertEqual(get_rbac_config_path(), "rbac.toml")
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("os.path.exists", lambda path: path == "rbac.toml"),
+        ):
+            self.assertEqual(get_rbac_config_path(), "rbac.toml")
 
     def test_rbac_xdg_fallback(self):
-        with patch.dict(os.environ, {}, clear=True):
-            with patch("os.path.exists", return_value=False):
-                self.assertEqual(
-                    get_rbac_config_path(),
-                    os.path.expanduser("~/.config/daphne/rbac.toml"),
-                )
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("os.path.exists", return_value=False),
+        ):
+            self.assertEqual(
+                get_rbac_config_path(),
+                os.path.expanduser("~/.config/daphne/rbac.toml"),
+            )
 
 
 class TestApplicationBuilder(unittest.TestCase):
@@ -201,9 +206,11 @@ class TestLogHandler(unittest.IsolatedAsyncioTestCase):
             raise ValueError("boom")
 
         wrapped = log_handler("my_handler")(inner)
-        with self.assertLogs("daphne.bot", level="INFO") as cm:
-            with self.assertRaises(ValueError):
-                await wrapped(self._update(), MagicMock())
+        with (
+            self.assertLogs("daphne.bot", level="INFO") as cm,
+            self.assertRaises(ValueError),
+        ):
+            await wrapped(self._update(), MagicMock())
 
         joined = "\n".join(cm.output)
         self.assertIn("Handler start: name=my_handler", joined)
@@ -655,8 +662,9 @@ class TestCallbackAndMessageHandler(unittest.IsolatedAsyncioTestCase):
     async def test_an_unreadable_link_keeps_the_message_and_names_the_reason(
         self, mock_resolve, mock_rbac
     ):
-        from daphne.video import Unreadable
         from matcha import Reason
+
+        from daphne.video import Unreadable
 
         mock_access = MagicMock()
         mock_access.is_allowed.return_value = True

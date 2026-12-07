@@ -1,20 +1,22 @@
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import httpx2
+
 from daphne.twitter import (
     X_RESOLVE_FAILED_TEXT,
     article_media_lists,
     article_preview_text,
     build_caption,
-    extract_hashtags,
     contains_twitter_link,
+    extract_hashtags,
     extract_twitter_link,
     handle_twitter_links,
+    select_twitter_video,
+    select_twitter_video_url,
     send_media_group_helper,
     send_video_helper,
     send_videos,
-    select_twitter_video,
-    select_twitter_video_url,
     without_tagged_hashtags,
 )
 

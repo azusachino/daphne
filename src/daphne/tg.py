@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import io
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Iterable, Optional
+from typing import Any
 
 import httpx2
 from aiogram import Bot, Dispatcher, Router
@@ -81,7 +82,7 @@ async def send_photo_or_document(
     chat_id: int,
     data: bytes,
     name: str,
-    caption: Optional[str] = None,
+    caption: str | None = None,
     has_spoiler: bool = False,
 ) -> None:
     """Send one image as a photo; if Telegram refuses it as one, send the file as a document.
@@ -100,7 +101,7 @@ async def send_photo_or_document(
         if has_spoiler:
             photo_kwargs["has_spoiler"] = True
         await bot.send_photo(**photo_kwargs)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.info("Photo refused, sending as a document: %s", failure_reason(exc))
         await bot.send_document(
             chat_id=chat_id,
@@ -141,7 +142,7 @@ async def send_image_groups(
                     await bot.send_media_group(chat_id=chat_id, media=media)
                     caption_available = False
                     continue
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
                     logger.info("Image album refused: %s", failure_reason(exc))
             for data, name in batch:
                 text = caption if caption_available else None

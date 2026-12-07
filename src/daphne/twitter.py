@@ -1,9 +1,17 @@
-import re
-import httpx2
-import logging
 import io
+import logging
+import re
 from urllib.parse import urlsplit
 
+import httpx2
+
+from daphne.config import upload_cap_bytes
+from daphne.media_http import stream_media
+from daphne.messages import (
+    HtmlMessage,
+    author_tag,
+    sender_attribution,
+)
 from daphne.tg import (
     InputMediaDocument,
     InputMediaPhoto,
@@ -13,14 +21,6 @@ from daphne.tg import (
     failure_reason,
     image_input,
     send_photo_or_document,
-)
-
-from daphne.config import upload_cap_bytes
-from daphne.media_http import stream_media
-from daphne.messages import (
-    HtmlMessage,
-    author_tag,
-    sender_attribution,
 )
 
 logger = logging.getLogger(__name__)
@@ -148,7 +148,7 @@ async def download_bytes(url: str, limit: int = 50_000_000) -> bytes:
 async def send_photo_helper(bot, chat_id: int, url: str, caption: str) -> None:
     try:
         await bot.send_photo(chat_id=chat_id, photo=url, caption=caption)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(
             f"Failed to send photo by URL {url}: {e}. Retrying by downloading bytes..."
         )
@@ -185,7 +185,7 @@ async def send_video_helper(
             caption=caption,
             **video_kwargs,
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(
             f"Failed to send video by URL {url}: {e}. Retrying by downloading bytes..."
         )
@@ -203,7 +203,7 @@ async def send_video_helper(
 async def send_animation_helper(bot, chat_id: int, url: str, caption: str) -> None:
     try:
         await bot.send_animation(chat_id=chat_id, animation=url, caption=caption)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(
             f"Failed to send animation by URL {url}: {e}. Retrying by downloading bytes..."
         )
@@ -224,7 +224,7 @@ async def send_media_group_helper(
             else:
                 media.append(InputMediaPhoto(media=url))
         await bot.send_media_group(chat_id=chat_id, media=media)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(
             f"Failed to send media group by URL: {e}. Retrying by downloading bytes..."
         )
@@ -250,7 +250,7 @@ async def send_media_group_helper(
                 await bot.send_media_group(chat_id=chat_id, media=media)
                 caption_available = False
                 photos = []
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning("Uploaded photo group refused: %s", failure_reason(exc))
         for data, name in photos:
             await send_photo_or_document(
@@ -272,7 +272,7 @@ async def send_media_group_helper(
             try:
                 await bot.send_media_group(chat_id=chat_id, media=documents)
                 oversized = []
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning("Document group refused: %s", failure_reason(exc))
         for data, name in oversized:
             await bot.send_document(
@@ -300,7 +300,7 @@ async def send_videos(bot, chat_id, urls, caption, video_meta):
         batch_caption = caption if start == 0 else ""
         if len(batch) >= 2:
 
-            def album(sources):
+            def album(sources, batch=batch, batch_caption=batch_caption):
                 return [
                     InputMediaVideo(
                         media=source,
@@ -314,7 +314,7 @@ async def send_videos(bot, chat_id, urls, caption, video_meta):
             try:
                 await bot.send_media_group(chat_id=chat_id, media=album(batch))
                 continue
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning("Video album by URL refused: %s", failure_reason(exc))
             try:
                 files = [
@@ -326,7 +326,7 @@ async def send_videos(bot, chat_id, urls, caption, video_meta):
                 ]
                 await bot.send_media_group(chat_id=chat_id, media=album(files))
                 continue
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning("Uploaded video album refused: %s", failure_reason(exc))
         for i, url in enumerate(batch):
             await send_video_helper(
@@ -557,7 +557,7 @@ async def _handle_twitter_links(
 
     try:
         await context.bot.send_chat_action(chat_id=chat_id, action="upload_photo")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("X upload action failed: %s", failure_reason(exc))
 
     # Try fetching from API
@@ -754,7 +754,7 @@ async def _handle_twitter_links(
                 )
         else:
             logger.warning(f"FxTwitter API returned HTTP status {resp.status_code}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         success = False
         logger.warning(
             "Error processing Twitter post %s: %s", tweet_id, failure_reason(e)
@@ -774,7 +774,7 @@ async def _handle_twitter_links(
                 .text(X_RESOLVE_FAILED_TEXT)
                 .render(),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("X failure reply could not be sent: %s", failure_reason(exc))
 
     if success:

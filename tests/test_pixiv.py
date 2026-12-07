@@ -148,8 +148,10 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
             content, url = await fetch_pixiv_image(
                 "123",
                 [
-                    "https://i.pximg.net/c/250x250_80_a2/custom-thumb/"
-                    "img/2026/09/08/19/16/11/123_p0_custom1200.jpg"
+                    (
+                        "https://i.pximg.net/c/250x250_80_a2/custom-thumb/"
+                        "img/2026/09/08/19/16/11/123_p0_custom1200.jpg"
+                    )
                 ],
                 page=0,
             )
@@ -169,8 +171,10 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
             content, url = await fetch_pixiv_image(
                 "123",
                 [
-                    "https://i.pximg.net/c/250x250_80_a2/custom-thumb/"
-                    "img/2026/09/08/19/16/11/123_p1_custom1200.jpg"
+                    (
+                        "https://i.pximg.net/c/250x250_80_a2/custom-thumb/"
+                        "img/2026/09/08/19/16/11/123_p1_custom1200.jpg"
+                    )
                 ],
                 page=1,
             )
@@ -210,12 +214,16 @@ class TestPixiv(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             info.image_urls,
             [
-                "https://i.pximg.net/c/250x250_80_a2/"
-                "custom-thumb/img/2026/09/08/19/16/11/"
-                "149428101-hash_p0_custom1200.jpg",
-                "https://i.pximg.net/c/250x250_80_a2/"
-                "custom-thumb/img/2026/09/08/19/16/11/"
-                "149428101-hash_p1_custom1200.jpg",
+                (
+                    "https://i.pximg.net/c/250x250_80_a2/"
+                    "custom-thumb/img/2026/09/08/19/16/11/"
+                    "149428101-hash_p0_custom1200.jpg"
+                ),
+                (
+                    "https://i.pximg.net/c/250x250_80_a2/"
+                    "custom-thumb/img/2026/09/08/19/16/11/"
+                    "149428101-hash_p1_custom1200.jpg"
+                ),
             ],
         )
         self.assertEqual(info.page_count, 2)

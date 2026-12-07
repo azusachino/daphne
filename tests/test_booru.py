@@ -132,9 +132,11 @@ class TestBooruDownload(unittest.TestCase):
 
 class TestBooruGuard(unittest.TestCase):
     def test_the_downloader_refuses_tag_pages(self):
-        with patch("daphne.booru.download_gallery") as download:
-            with self.assertRaises(ValueError):
-                booru._download_images("https://yande.re/post?tags=cat")
+        with (
+            patch("daphne.booru.download_gallery") as download,
+            self.assertRaises(ValueError),
+        ):
+            booru._download_images("https://yande.re/post?tags=cat")
         download.assert_not_called()
 
 

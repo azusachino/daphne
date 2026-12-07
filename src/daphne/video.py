@@ -13,7 +13,6 @@ renderer may turn that into a claim about the work.
 
 import logging
 from dataclasses import dataclass
-from typing import Optional
 
 from matcha import (
     Capabilities,
@@ -59,10 +58,10 @@ class Video:
     than the post (Bluesky's CDN): it is fetched and never printed.
     """
 
-    ref: Optional[WorkRef]
+    ref: WorkRef | None
     canonical_url: str
     info: MediaInfo
-    plan: Optional[StreamPlan] = None
+    plan: StreamPlan | None = None
     engine: str = ""
     media_url: str = ""
 
@@ -71,11 +70,11 @@ class Video:
         return self.info.platform or "video"
 
     @property
-    def expected_duration(self) -> Optional[float]:
+    def expected_duration(self) -> float | None:
         return self.info.duration_s
 
     @property
-    def estimated_bytes(self) -> Optional[int]:
+    def estimated_bytes(self) -> int | None:
         return None if self.plan is None else self.plan.estimated_bytes
 
     @property
@@ -88,7 +87,7 @@ class Video:
         return decide(self.info, self.plan, caps, POLICY)
 
 
-def video_ref(url: str) -> Optional[WorkRef]:
+def video_ref(url: str) -> WorkRef | None:
     """The WorkRef a link names, or ``None`` when matcha has no grammar for it."""
     try:
         return parse(url)
@@ -149,7 +148,7 @@ def resolve_or_blank(url: str, *, platform: str) -> Video:
 
 
 def from_metadata(
-    url: str, metadata: dict, *, platform: str, source_url: Optional[str] = None
+    url: str, metadata: dict, *, platform: str, source_url: str | None = None
 ) -> Video:
     """Wrap a handler's own reading in the one Video shape the bot renders.
 
@@ -200,7 +199,7 @@ def from_metadata(
 
 def _resolve_bilibili(url: str) -> Video:
     """Bilibili's own view endpoint first: it carries owner, cover and the parts."""
-    reason: Optional[Reason] = None
+    reason: Reason | None = None
     try:
         media = bilibili.resolve_media(url)
         return Video(
@@ -216,7 +215,7 @@ def _resolve_bilibili(url: str) -> Video:
         # has N parts, not P") can tell the user what to fix. yt-dlp would answer with a
         # generic reason -- or, worse, with part 1.
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         reason = bilibili.reason_for(exc)
         logger.warning(
             "Bilibili view failed, trying yt-dlp: %s (%s)",
@@ -276,25 +275,25 @@ def _resolve_with_ytdlp(url: str) -> Video:
     )
 
 
-def _text(value: object) -> Optional[str]:
+def _text(value: object) -> str | None:
     text = str(value).strip() if value else ""
     return text or None
 
 
-def _seconds(value: object) -> Optional[float]:
+def _seconds(value: object) -> float | None:
     try:
         return float(value) if value is not None else None
     except TypeError, ValueError:
         return None
 
 
-def _http_url(value: object) -> Optional[str]:
+def _http_url(value: object) -> str | None:
     if isinstance(value, str) and value.startswith("http"):
         return value
     return None
 
 
-def _size(data: dict) -> Optional[int]:
+def _size(data: dict) -> int | None:
     """The price a source reported, in bytes, when it reported one."""
     for key in ("filesize", "filesize_approx", "size"):
         value = data.get(key)
