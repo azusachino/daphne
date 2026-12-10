@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-10
+
+### Added
+
+- **A finished request says so**: a delivered request gets `REACTION_DONE` (👍) instead of having its message deleted when the request was a reply or lives in a forum topic, and a video card shown in answer to a request reacts the same way — after a delete, the reaction is the only confirmation the user can still see.
+- **Restricted photos arrive spoiler-wrapped**: Pixiv's `x_restrict` and a Moebooru post's `q`/`e` rating mark the whole image set, and every photo is sent with `has_spoiler` — in single sends and inside albums. The document fallback never carries it, because Telegram ignores the flag there.
+- **Long captions collapse instead of being cut**: `HtmlMessage.expandable_text` wraps text past 240 characters or four lines in `<blockquote expandable>`, so a tweet or Bluesky description stays complete behind a tap. Tweet text, video-card previews (always expanded) and Bluesky descriptions (now capped at 700 characters instead of 900) all use it.
+
+### Changed
+
+- **httpx2 replaces httpx**, matching suzuran, with the lock re-resolved against aiogram 3.34 and httpx2 2.17.1 under `UV_EXCLUDE_NEWER=P3D`.
+- **`parse_mode=PARSE_MODE_HTML` is no longer threaded** through the send helpers and their call sites: the bot default (`DefaultBotProperties` with HTML) applies when it is omitted, and an explicit `parse_mode=None` still overrides it to plain text, which the Instagram raw-URL fallback keeps.
+- **ruff moves to 0.17.6** and the widened default rule set drives the lint fixes across every module and its tests, so `make lint` passes on the tree rather than by pinning an older ruff line.
+- **Explicit dependency floors rise** to aiogram 3.34.0, gallery-dl 1.32.21 and httpx2 2.17.1, and `UV_EXCLUDE_NEWER ?= P3D` joins the Makefile so `make` and the image resolve the lock the same way.
+- **Stale version strings are gone**: the user-agent and fallback copy that still said `0.5.1` and `0.1.0` now name the current version, and the outdated `tests-269` badge is dropped from the README.
+
+### Fixed
+
+- Bluesky handle and thread resolution and RBAC configuration loading keep broad fallbacks — a failed resolve logs and returns `None`, and an unreadable RBAC TOML falls back to the default configuration — with regression tests in `tests/test_bluesky.py` and `tests/test_rbac.py`, so a later lint pass cannot narrow an exception handler into a crash path again.
+
 ## [0.6.0] - 2026-11-13
 
 ### Changed
