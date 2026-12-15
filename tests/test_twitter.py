@@ -865,6 +865,51 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.assertIn("No cover image here.", kwargs["text"])
         self.update.message.delete.assert_called_once()
 
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
+    async def test_handle_vxtwitter_fallback_on_fxtwitter_404(self, mock_get):
+        self.update.message.text = "https://x.com/teranekos/status/2132090779804037403"
+
+        fx_response = MagicMock(spec=httpx2.Response)
+        fx_response.status_code = 404
+        fx_response.json.return_value = {
+            "code": 404,
+            "message": "NOT_FOUND",
+            "tweet": None,
+        }
+
+        vx_response = MagicMock(spec=httpx2.Response)
+        vx_response.status_code = 200
+        vx_response.json.return_value = {
+            "date": "Sun Dec 13 12:30:28 +0000 2026",
+            "media_extended": [
+                {
+                    "type": "image",
+                    "url": "https://pbs.twimg.com/media/HZa1QrGaIAAs3a8.jpg",
+                    "size": {"width": 2150, "height": 3035},
+                }
+            ],
+            "possibly_sensitive": True,
+            "text": "sensitive post",
+            "tweetID": "2132090779804037403",
+            "tweetURL": "https://twitter.com/teranekos/status/2132090779804037403",
+            "user_name": "Author",
+            "user_screen_name": "teranekos",
+        }
+        mock_get.side_effect = [fx_response, vx_response]
+
+        await handle_twitter_links(self.update, self.context)
+
+        self.assertEqual(mock_get.await_count, 2)
+        self.assertIn("api.fxtwitter.com", mock_get.await_args_list[0].args[0])
+        self.assertIn("api.vxtwitter.com", mock_get.await_args_list[1].args[0])
+        self.context.bot.send_photo.assert_called_once()
+        kwargs = self.context.bot.send_photo.call_args.kwargs
+        self.assertEqual(
+            kwargs["photo"], "https://pbs.twimg.com/media/HZa1QrGaIAAs3a8.jpg"
+        )
+        self.assertIn("#teranekos", kwargs["caption"])
+        self.update.message.delete.assert_called_once()
+
     @patch("daphne.twitter.logger.warning")
     @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_api_404_keeps_original_without_link(
