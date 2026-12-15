@@ -4,6 +4,7 @@ import re
 from urllib.parse import urlsplit
 
 import httpx2
+import matcha
 
 from daphne.config import upload_cap_bytes
 from daphne.media_http import stream_media
@@ -25,7 +26,7 @@ from daphne.tg import (
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+USER_AGENT = matcha.x.USER_AGENT
 ARTICLE_PREVIEW_LIMIT = 650
 ARTICLE_MEDIA_LIMIT = 3
 X_RESOLVE_FAILED_TEXT = (
@@ -33,7 +34,7 @@ X_RESOLVE_FAILED_TEXT = (
 )
 
 TWITTER_REGEX = re.compile(
-    r"https?://(?:www\.)?(twitter\.com|x\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com)/([a-zA-Z0-9_]+)/status/(\d+)",
+    r"https?://(?:www\.)?(twitter\.com|x\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com|fixvx\.com)/([a-zA-Z0-9_]+)/status/(\d+)",
     re.IGNORECASE,
 )
 PHOTO_UPLOAD_LIMIT = 10_000_000
@@ -560,200 +561,181 @@ async def _handle_twitter_links(
     except Exception as exc:  # noqa: BLE001
         logger.warning("X upload action failed: %s", failure_reason(exc))
 
-    # Try fetching from API
-    api_url = f"https://api.fxtwitter.com/{username}/status/{tweet_id}"
-    headers = {"User-Agent": USER_AGENT}
-
+    # Try fetching from ordered X status providers (FxTwitter -> VxTwitter)
     success = False
     try:
+        post: matcha.x.XPost | None = None
         async with httpx2.AsyncClient() as client:
-            resp = await client.get(api_url, headers=headers, timeout=10.0)
+            for provider, req in matcha.x.status_requests(username, tweet_id):
+                try:
+                    resp = await client.get(
+                        req.url, headers=dict(req.headers), timeout=10.0
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "X provider %s request failed for %s: %s",
+                        provider,
+                        tweet_id,
+                        failure_reason(exc),
+                    )
+                    continue
+                if resp.status_code != 200:
+                    logger.warning(
+                        "X provider %s returned HTTP status %s",
+                        provider,
+                        resp.status_code,
+                    )
+                    continue
+                try:
+                    post = matcha.x.parse_status(provider, resp.json())
+                    break
+                except (matcha.ApiError, ValueError) as exc:
+                    logger.warning(
+                        "X provider %s returned unusable payload: %s",
+                        provider,
+                        exc,
+                    )
 
-        if resp.status_code == 200:
-            data = resp.json()
-            if data.get("code") == 200 and data.get("tweet"):
-                tweet = data["tweet"]
-                tweet_text = tweet.get("text", "")
-                # The URL's username segment is whatever the sender typed; X
-                # redirects it to the right tweet by ID regardless, so it can
-                # be stale or wrong. Only the API's author record is used for
-                # the hashtag - no fallback to the URL segment, so a missing
-                # author means no tag rather than a guessed one.
-                author_username = (tweet.get("author") or {}).get("screen_name")
+        if post is not None:
+            tweet_text = post.text
+            # The URL's username segment is whatever the sender typed; X
+            # redirects it to the right tweet by ID regardless, so it can
+            # be stale or wrong. Only the API's author record is used for
+            # the hashtag - no fallback to the URL segment, so a missing
+            # author means no tag rather than a guessed one.
+            author_username = post.author_screen_name
+            tweet_url = post.url or f"https://{domain}/{username}/status/{tweet_id}"
 
-                # Check for media
-                media_info = tweet.get("media", {}) or {}
-                media_all = media_info.get("all", [])
-                if media_all:
-                    photos = [
-                        m
-                        for m in media_all
-                        if str(m.get("type", "")).lower() in {"photo", "image"}
-                    ]
-                    videos = [
-                        m
-                        for m in media_all
-                        if str(m.get("type", "")).lower()
-                        in {"video", "gif", "animated_gif"}
-                    ]
-                else:
-                    photos = media_info.get("photos", [])
-                    videos = media_info.get("videos", [])
-
-                photo_urls = [p["url"] for p in photos if "url" in p]
-                selected_videos_info = [
-                    select_twitter_video(v)
-                    for v in videos
-                    if "url" in v
-                    and str(v.get("type", "")).lower() not in {"gif", "animated_gif"}
-                ]
-                video_urls = [info["url"] for info in selected_videos_info]
-                video_meta = {
-                    info["url"]: {
-                        "width": info["width"],
-                        "height": info["height"],
-                        "duration": info["duration"],
-                    }
-                    for info in selected_videos_info
+            photo_urls = [m.url for m in post.media if m.kind == "photo"]
+            selected_videos_info = [
+                matcha.x.select_video(m) for m in post.media if m.kind == "video"
+            ]
+            video_urls = [info.url for info in selected_videos_info]
+            video_meta = {
+                info.url: {
+                    "width": info.width,
+                    "height": info.height,
+                    "duration": info.duration,
                 }
-                gif_urls = [
-                    v["url"]
-                    for v in videos
-                    if "url" in v
-                    and str(v.get("type", "")).lower() in {"gif", "animated_gif"}
+                for info in selected_videos_info
+            }
+            gif_urls = [m.url for m in post.media if m.kind == "gif"]
+
+            has_media = bool(photo_urls or video_urls or gif_urls)
+            article = post.article
+
+            if article:
+                article_photos, article_videos, article_gifs = article_media_lists(
+                    article
+                )
+                if not article_photos and not article_videos and not article_gifs:
+                    article_photos = photo_urls
+                    article_videos = video_urls
+                    article_gifs = gif_urls
+
+                cover_url = article_cover_url(article)
+                article_photos = [
+                    url for url in article_photos if url and url != cover_url
                 ]
+                article_media = article_photos + article_videos + article_gifs
+                selected_media = article_media[:ARTICLE_MEDIA_LIMIT]
+                selected_photos = [
+                    url for url in selected_media if url in article_photos
+                ]
+                selected_videos = [
+                    url for url in selected_media if url in article_videos
+                ]
+                selected_gifs = [url for url in selected_media if url in article_gifs]
+                preview_text, text_truncated = article_preview_text(article)
+                caption = build_article_caption(
+                    article.get("title", ""),
+                    preview_text,
+                    tweet_url,
+                    sender_attribution(update.effective_user),
+                    username=author_username,
+                    text_truncated=text_truncated,
+                    omitted_media=max(0, len(article_media) - len(selected_media)),
+                )
 
-                has_media = bool(photo_urls or video_urls or gif_urls)
-                article = tweet.get("article")
-
-                if article:
-                    tweet_url = (
-                        tweet.get("url")
-                        or f"https://{domain}/{username}/status/{tweet_id}"
-                    )
-                    article_photos, article_videos, article_gifs = article_media_lists(
-                        article
-                    )
-                    if not article_photos and not article_videos and not article_gifs:
-                        article_photos = photo_urls
-                        article_videos = video_urls
-                        article_gifs = gif_urls
-
-                    cover_url = article_cover_url(article)
-                    article_photos = [
-                        url for url in article_photos if url and url != cover_url
-                    ]
-                    article_media = article_photos + article_videos + article_gifs
-                    selected_media = article_media[:ARTICLE_MEDIA_LIMIT]
-                    selected_photos = [
-                        url for url in selected_media if url in article_photos
-                    ]
-                    selected_videos = [
-                        url for url in selected_media if url in article_videos
-                    ]
-                    selected_gifs = [
-                        url for url in selected_media if url in article_gifs
-                    ]
-                    preview_text, text_truncated = article_preview_text(article)
-                    caption = build_article_caption(
-                        article.get("title", ""),
-                        preview_text,
-                        tweet_url,
-                        sender_attribution(update.effective_user),
-                        username=author_username,
-                        text_truncated=text_truncated,
-                        omitted_media=max(0, len(article_media) - len(selected_media)),
-                    )
-
-                    photos_to_send = (
-                        [cover_url] if cover_url else []
-                    ) + selected_photos
-                    sent_media = False
-                    if photos_to_send:
-                        await send_photos(
-                            context.bot,
-                            chat_id,
-                            photos_to_send,
-                            caption,
-                        )
-                        sent_media = True
-
-                    if await send_videos(
+                photos_to_send = ([cover_url] if cover_url else []) + selected_photos
+                sent_media = False
+                if photos_to_send:
+                    await send_photos(
                         context.bot,
                         chat_id,
-                        selected_videos,
-                        "" if sent_media else caption,
-                        video_meta,
-                    ):
-                        sent_media = True
-                    if await send_gifs(
+                        photos_to_send,
+                        caption,
+                    )
+                    sent_media = True
+
+                if await send_videos(
+                    context.bot,
+                    chat_id,
+                    selected_videos,
+                    "" if sent_media else caption,
+                    video_meta,
+                ):
+                    sent_media = True
+                if await send_gifs(
+                    context.bot,
+                    chat_id,
+                    selected_gifs,
+                    "" if sent_media else caption,
+                    video_meta,
+                ):
+                    sent_media = True
+
+                if not sent_media:
+                    await context.bot.send_message(chat_id=chat_id, text=caption)
+                success = True
+            elif has_media:
+                caption = build_caption(
+                    tweet_text,
+                    tweet_url,
+                    sender_attribution(update.effective_user),
+                    username=author_username,
+                )
+
+                caption_available = True
+                if photo_urls:
+                    await send_photos(
                         context.bot,
                         chat_id,
-                        selected_gifs,
-                        "" if sent_media else caption,
-                        video_meta,
-                    ):
-                        sent_media = True
-
-                    if not sent_media:
-                        await context.bot.send_message(chat_id=chat_id, text=caption)
+                        photo_urls,
+                        caption if caption_available else "",
+                    )
+                    caption_available = False
                     success = True
-                elif has_media:
-                    caption = build_caption(
-                        tweet_text,
-                        tweet.get("url")
-                        or f"https://{domain}/{username}/status/{tweet_id}",
-                        sender_attribution(update.effective_user),
-                        username=author_username,
-                    )
-
-                    caption_available = True
-                    if photo_urls:
-                        await send_photos(
-                            context.bot,
-                            chat_id,
-                            photo_urls,
-                            caption if caption_available else "",
-                        )
-                        caption_available = False
-                        success = True
-                    if await send_videos(
-                        context.bot,
-                        chat_id,
-                        video_urls,
-                        caption if caption_available else "",
-                        video_meta,
-                    ):
-                        caption_available = False
-                        success = True
-                    if await send_gifs(
-                        context.bot,
-                        chat_id,
-                        gif_urls,
-                        caption if caption_available else "",
-                        video_meta,
-                    ):
-                        success = True
-                else:
-                    # Successfully fetched, but no media -> send HTML text message
-                    caption = build_caption(
-                        tweet_text,
-                        tweet.get("url")
-                        or f"https://{domain}/{username}/status/{tweet_id}",
-                        sender_attribution(update.effective_user),
-                        username=author_username,
-                    )
-                    await context.bot.send_message(
-                        chat_id=chat_id,
-                        text=caption,
-                    )
+                if await send_videos(
+                    context.bot,
+                    chat_id,
+                    video_urls,
+                    caption if caption_available else "",
+                    video_meta,
+                ):
+                    caption_available = False
+                    success = True
+                if await send_gifs(
+                    context.bot,
+                    chat_id,
+                    gif_urls,
+                    caption if caption_available else "",
+                    video_meta,
+                ):
                     success = True
             else:
-                logger.warning(
-                    f"FxTwitter API returned code {data.get('code')}: {data.get('message')}"
+                # Successfully fetched, but no media -> send HTML text message
+                caption = build_caption(
+                    tweet_text,
+                    tweet_url,
+                    sender_attribution(update.effective_user),
+                    username=author_username,
                 )
-        else:
-            logger.warning(f"FxTwitter API returned HTTP status {resp.status_code}")
+                await context.bot.send_message(
+                    chat_id=chat_id,
+                    text=caption,
+                )
+                success = True
     except Exception as e:  # noqa: BLE001
         success = False
         logger.warning(

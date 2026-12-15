@@ -69,7 +69,7 @@ def bot_version() -> str:
     try:
         return version("daphne")
     except PackageNotFoundError:
-        return "0.6.1"
+        return "0.6.2"
 
 
 def sender_attribution(user) -> str | None:
