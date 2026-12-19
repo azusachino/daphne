@@ -11,6 +11,7 @@ from daphne.media_http import stream_media
 from daphne.messages import (
     HtmlMessage,
     author_tag,
+    bot_version,
     sender_attribution,
 )
 from daphne.tg import (
@@ -26,7 +27,7 @@ from daphne.tg import (
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = matcha.x.USER_AGENT
+USER_AGENT = f"daphne/{bot_version()}"
 ARTICLE_PREVIEW_LIMIT = 650
 ARTICLE_MEDIA_LIMIT = 3
 X_RESOLVE_FAILED_TEXT = (
@@ -38,8 +39,6 @@ TWITTER_REGEX = re.compile(
     re.IGNORECASE,
 )
 PHOTO_UPLOAD_LIMIT = 10_000_000
-TWITTER_MAX_VIDEO_DIMENSION = 1280
-TWITTER_VIDEO_DIMENSIONS_REGEX = re.compile(r"/(?P<width>\d+)x(?P<height>\d+)(?:/|$)")
 
 
 def contains_twitter_link(text: str) -> bool:
@@ -60,72 +59,6 @@ def extract_twitter_link(text: str):
         tweet_id = match.group(3)
         return domain, username, tweet_id
     return None
-
-
-def _positive_int(value) -> int | None:
-    try:
-        number = int(value)
-    except TypeError, ValueError:
-        return None
-    return number if number > 0 else None
-
-
-def select_twitter_video(video: dict) -> dict:
-    """
-    Select the highest-bitrate H.264 MP4 within the iOS-safe size cap.
-
-    Returns ``{"url", "width", "height", "duration"}`` so callers can pass the
-    dimensions to Telegram; without them clients render the video in a
-    near-square frame.
-    """
-    candidates = []
-    for format_info in video.get("formats", []) or []:
-        if (
-            str(format_info.get("container", "")).lower() != "mp4"
-            or str(format_info.get("codec", "")).lower() != "h264"
-            or not format_info.get("url")
-        ):
-            continue
-
-        try:
-            width = int(format_info.get("width", 0))
-            height = int(format_info.get("height", 0))
-        except TypeError, ValueError:
-            width = height = 0
-
-        if not width or not height:
-            dimensions = TWITTER_VIDEO_DIMENSIONS_REGEX.search(format_info["url"])
-            if dimensions:
-                width = int(dimensions.group("width"))
-                height = int(dimensions.group("height"))
-
-        if width and height and max(width, height) <= TWITTER_MAX_VIDEO_DIMENSION:
-            try:
-                bitrate = int(format_info.get("bitrate", 0) or 0)
-            except TypeError, ValueError:
-                bitrate = 0
-            candidates.append((bitrate, format_info["url"], width, height))
-
-    duration = None
-    try:
-        duration = _positive_int(round(float(video.get("duration"))))
-    except TypeError, ValueError, OverflowError:
-        duration = None
-
-    if candidates:
-        _, url, width, height = max(candidates)
-        return {"url": url, "width": width, "height": height, "duration": duration}
-    return {
-        "url": video["url"],
-        "width": _positive_int(video.get("width")),
-        "height": _positive_int(video.get("height")),
-        "duration": duration,
-    }
-
-
-def select_twitter_video_url(video: dict) -> str:
-    """Select the highest-bitrate H.264 MP4 within the iOS-safe size cap."""
-    return select_twitter_video(video)["url"]
 
 
 async def download_bytes(url: str, limit: int = 50_000_000) -> bytes:
@@ -416,11 +349,8 @@ def build_caption(
 
 
 def article_cover_url(article: dict) -> str | None:
-    """
-    Extracts the cover image URL from an X Article's media info, if present.
-    """
-    cover_media = article.get("cover_media") or {}
-    return (cover_media.get("media_info") or {}).get("original_img_url")
+    """The article's cover image URL, via matcha's article media extraction."""
+    return matcha.x.extract_article_media(article).cover_url
 
 
 def _truncate_article_text(
@@ -454,47 +384,11 @@ def article_preview_text(article: dict) -> tuple[str, bool]:
     return _truncate_article_text(body)
 
 
-def _article_video_url(media_info: dict) -> str | None:
-    variants = media_info.get("variants") or (media_info.get("video_info") or {}).get(
-        "variants", []
-    )
-    usable = [
-        variant
-        for variant in variants
-        if variant.get("url") and ".m3u8" not in variant["url"]
-    ]
-    if not usable:
-        return None
-
-    def bitrate(variant: dict) -> int:
-        try:
-            return int(variant.get("bitrate", variant.get("bit_rate", 0)) or 0)
-        except TypeError, ValueError:
-            return 0
-
-    selected = max(
-        usable,
-        key=bitrate,
-    )
-    return selected["url"]
-
-
 def article_media_lists(article: dict) -> tuple[list[str], list[str], list[str]]:
-    """Extract supported article media in the API's document order."""
+    """Article inline media URLs by kind, in document order, via matcha."""
     photos, videos, gifs = [], [], []
-    seen = set()
-    for entity in article.get("media_entities") or []:
-        media_info = entity.get("media_info") or {}
-        kind = str(media_info.get("__typename") or media_info.get("type") or "").lower()
-        if kind == "apiimage":
-            url = media_info.get("original_img_url")
-            target = photos
-        else:
-            url = _article_video_url(media_info)
-            target = gifs if kind in {"apigif", "animated_gif", "gif"} else videos
-        if url and url not in seen:
-            seen.add(url)
-            target.append(url)
+    for media in matcha.x.extract_article_media(article).media:
+        {"photo": photos, "video": videos, "gif": gifs}[media.kind].append(media.url)
     return photos, videos, gifs
 
 
@@ -524,6 +418,20 @@ def build_article_caption(
     if omitted_media:
         message.text(f"+{omitted_media} media omitted; open the source for the rest.")
     return message.link(tweet_url, "🔗 Source (Twitter)").tags(*tags).render()
+
+
+def _provider_error_message(resp) -> str:
+    """A short sanitized error message from a provider's JSON body, if any."""
+    try:
+        body = resp.json()
+    except Exception:  # noqa: BLE001
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    raw = body.get("message")
+    if not isinstance(raw, str):
+        return ""
+    return " ".join(raw.split())[:80]
 
 
 async def try_delete_message(update: TelegramUpdate) -> None:
@@ -566,7 +474,9 @@ async def _handle_twitter_links(
     try:
         post: matcha.x.XPost | None = None
         async with httpx2.AsyncClient() as client:
-            for provider, req in matcha.x.status_requests(username, tweet_id):
+            for provider, req in matcha.x.status_requests(
+                username, tweet_id, user_agent=USER_AGENT
+            ):
                 try:
                     resp = await client.get(
                         req.url, headers=dict(req.headers), timeout=10.0
@@ -580,10 +490,18 @@ async def _handle_twitter_links(
                     )
                     continue
                 if resp.status_code != 200:
-                    logger.warning(
-                        "X provider %s returned HTTP status %s",
+                    detail = matcha.x.http_failure_detail(
+                        resp.status_code, resp.headers
+                    )
+                    message = _provider_error_message(resp)
+                    level = logging.INFO if resp.status_code == 404 else logging.WARNING
+                    logger.log(
+                        level,
+                        "X provider %s failed for tweet %s: %s%s",
                         provider,
-                        resp.status_code,
+                        tweet_id,
+                        detail,
+                        f"; message: {message}" if message else "",
                     )
                     continue
                 try:
@@ -634,9 +552,6 @@ async def _handle_twitter_links(
                     article_gifs = gif_urls
 
                 cover_url = article_cover_url(article)
-                article_photos = [
-                    url for url in article_photos if url and url != cover_url
-                ]
                 article_media = article_photos + article_videos + article_gifs
                 selected_media = article_media[:ARTICLE_MEDIA_LIMIT]
                 selected_photos = [

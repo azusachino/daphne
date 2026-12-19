@@ -1,9 +1,12 @@
+import logging
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
+import matcha
 
 from daphne.twitter import (
+    USER_AGENT,
     X_RESOLVE_FAILED_TEXT,
     article_media_lists,
     article_preview_text,
@@ -12,8 +15,6 @@ from daphne.twitter import (
     extract_hashtags,
     extract_twitter_link,
     handle_twitter_links,
-    select_twitter_video,
-    select_twitter_video_url,
     send_media_group_helper,
     send_video_helper,
     send_videos,
@@ -48,14 +49,14 @@ class TestTwitterExtraction(unittest.TestCase):
             {
                 "media_entities": [
                     {
+                        "type": "apiimage",
                         "media_info": {
-                            "__typename": "ApiImage",
-                            "original_img_url": "https://pbs.twimg.com/1.jpg",
-                        }
+                            "original_img_url": "https://pbs.twimg.com/1.jpg"
+                        },
                     },
                     {
+                        "type": "apivideo",
                         "media_info": {
-                            "__typename": "ApiVideo",
                             "variants": [
                                 {
                                     "url": "https://video.twimg.com/live.m3u8",
@@ -70,13 +71,13 @@ class TestTwitterExtraction(unittest.TestCase):
                                     "bitrate": 2,
                                 },
                             ],
-                        }
+                        },
                     },
                     {
+                        "type": "apigif",
                         "media_info": {
-                            "__typename": "ApiGif",
-                            "variants": [{"url": "https://video.twimg.com/gif.mp4"}],
-                        }
+                            "variants": [{"url": "https://video.twimg.com/gif.mp4"}]
+                        },
                     },
                 ]
             }
@@ -85,6 +86,11 @@ class TestTwitterExtraction(unittest.TestCase):
         self.assertEqual(photos, ["https://pbs.twimg.com/1.jpg"])
         self.assertEqual(videos, ["https://video.twimg.com/high.mp4"])
         self.assertEqual(gifs, ["https://video.twimg.com/gif.mp4"])
+
+    def test_user_agent_is_honest_daphne_agent(self):
+        # Not matcha's agent: this process is daphne, and it says so.
+        self.assertTrue(USER_AGENT.startswith("daphne/"))
+        self.assertNotEqual(USER_AGENT, matcha.x.USER_AGENT)
 
     def test_contains_twitter_link(self):
         self.assertTrue(
@@ -132,62 +138,6 @@ class TestTwitterExtraction(unittest.TestCase):
         self.assertEqual(domain, "x.com")
         self.assertEqual(username, "some_user")
         self.assertEqual(tweet_id, "1234567890")
-
-    def test_select_twitter_video_url_uses_bounded_h264_rendition(self):
-        video = {
-            "url": "https://video.twimg.com/vid/avc1/2160x3840/high.mp4?tag=29",
-            "formats": [
-                {
-                    "url": "https://video.twimg.com/vid/avc1/480x852/low.mp4?tag=29",
-                    "container": "mp4",
-                    "codec": "h264",
-                    "bitrate": 640000,
-                },
-                {
-                    "url": "https://video.twimg.com/vid/avc1/720x1280/safe.mp4?tag=29",
-                    "container": "mp4",
-                    "codec": "h264",
-                    "bitrate": 1280000,
-                },
-                {
-                    "url": "https://video.twimg.com/vid/avc1/2160x3840/high.mp4?tag=29",
-                    "container": "mp4",
-                    "codec": "h264",
-                    "bitrate": 4000000,
-                },
-            ],
-        }
-
-        self.assertEqual(
-            select_twitter_video_url(video),
-            "https://video.twimg.com/vid/avc1/720x1280/safe.mp4?tag=29",
-        )
-
-    def test_select_twitter_video_returns_dimensions_and_duration(self):
-        video = {
-            "url": "https://video.twimg.com/vid/avc1/fallback.mp4",
-            "duration": 487.2,
-            "formats": [
-                {
-                    "url": "https://video.twimg.com/vid/avc1/960x720/main.mp4?tag=12",
-                    "container": "mp4",
-                    "codec": "h264",
-                    "bitrate": 2176000,
-                    "width": 960,
-                    "height": 720,
-                },
-            ],
-        }
-
-        self.assertEqual(
-            select_twitter_video(video),
-            {
-                "url": "https://video.twimg.com/vid/avc1/960x720/main.mp4?tag=12",
-                "width": 960,
-                "height": 720,
-                "duration": 487,
-            },
-        )
 
 
 class TestSendVideoHelper(unittest.IsolatedAsyncioTestCase):
@@ -803,10 +753,10 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
                     },
                     "media_entities": [
                         {
+                            "type": "apiimage",
                             "media_info": {
-                                "__typename": "ApiImage",
-                                "original_img_url": f"https://pbs.twimg.com/{i}.jpg",
-                            }
+                                "original_img_url": f"https://pbs.twimg.com/{i}.jpg"
+                            },
                         }
                         for i in range(1, 5)
                     ],
@@ -866,11 +816,171 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         self.update.message.delete.assert_called_once()
 
     @patch("daphne.twitter.httpx2.AsyncClient.get")
+    async def test_provider_403_logs_cf_mitigated_tweet_id_and_message(self, mock_get):
+        # A Cloudflare-blocked provider failure is high-signal: name the
+        # provider, the tweet, the cf-mitigated detail and a short JSON
+        # error message, at WARNING level.
+        self.update.message.text = "https://x.com/nasa/status/999"
+        response = MagicMock(spec=httpx2.Response)
+        response.status_code = 403
+        response.headers = {"cf-mitigated": "challenge"}
+        response.json.return_value = {"code": 403, "message": "RATE_LIMITED " * 30}
+        mock_get.return_value = response
+
+        with self.assertLogs("daphne.twitter", level="WARNING") as logs:
+            await handle_twitter_links(self.update, self.context)
+
+        failures = [r for r in logs.records if "failed for tweet" in r.getMessage()]
+        self.assertEqual(len(failures), 2)  # fxtwitter and vxtwitter
+        self.assertTrue(all(r.levelno == logging.WARNING for r in failures))
+        for record in failures:
+            logged = record.getMessage()
+            # matcha surfaces a cf-mitigated header as "cloudflare <value>".
+            self.assertIn("cloudflare challenge", logged)
+            self.assertIn("999", logged)
+            self.assertTrue("fxtwitter" in logged or "vxtwitter" in logged)
+            appended = logged.split("; message: ", 1)[1]
+            self.assertLessEqual(len(appended), 80)
+            self.assertNotIn("  ", appended)  # whitespace collapsed
+
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
+    async def test_provider_404_logs_info_with_detail(self, mock_get):
+        # A 404 is expected fallback behaviour, so it logs at INFO, not WARNING.
+        self.update.message.text = "https://x.com/nasa/status/999"
+        response = MagicMock(spec=httpx2.Response)
+        response.status_code = 404
+        response.headers = {"content-type": "application/json"}
+        response.json.return_value = {"code": 404, "message": "NOT_FOUND"}
+        mock_get.return_value = response
+
+        with self.assertLogs("daphne.twitter", level="INFO") as logs:
+            await handle_twitter_links(self.update, self.context)
+
+        failures = [r for r in logs.records if "failed for tweet" in r.getMessage()]
+        self.assertEqual(len(failures), 2)
+        self.assertTrue(all(r.levelno == logging.INFO for r in failures))
+        self.assertIn("HTTP 404", failures[0].getMessage())
+        self.assertIn("NOT_FOUND", failures[0].getMessage())
+        self.assertIn("999", failures[0].getMessage())
+
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
+    async def test_status_requests_receive_daphne_user_agent(self, mock_get):
+        self.update.message.text = "https://x.com/nasa/status/999"
+        response = MagicMock(spec=httpx2.Response)
+        response.status_code = 404
+        response.headers = {}
+        mock_get.return_value = response
+
+        await handle_twitter_links(self.update, self.context)
+
+        self.assertEqual(mock_get.await_count, 2)
+        for call in mock_get.await_args_list:
+            self.assertEqual(call.kwargs["headers"]["User-Agent"], USER_AGENT)
+
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
+    async def test_video_selection_delegates_to_matcha_select_video(self, mock_get):
+        self.update.message.text = "https://x.com/nasa/status/999"
+        mock_response = MagicMock(spec=httpx2.Response)
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "code": 200,
+            "tweet": {
+                "id": "999",
+                "text": "Rocket launch video",
+                "author": {"screen_name": "nasa", "name": "NASA"},
+                "media": {
+                    "photos": [],
+                    "videos": [
+                        {
+                            "url": "https://video.twimg.com/vid/avc1/2160x3840/high.mp4?tag=29",
+                            "type": "video",
+                            "formats": [
+                                {
+                                    "url": "https://video.twimg.com/vid/avc1/720x1280/safe.mp4?tag=29",
+                                    "container": "mp4",
+                                    "codec": "h264",
+                                    "bitrate": 1280000,
+                                },
+                                {
+                                    "url": "https://video.twimg.com/vid/avc1/2160x3840/high.mp4?tag=29",
+                                    "container": "mp4",
+                                    "codec": "h264",
+                                    "bitrate": 4000000,
+                                },
+                            ],
+                        }
+                    ],
+                },
+            },
+        }
+        mock_get.return_value = mock_response
+
+        with patch.object(
+            matcha.x, "select_video", side_effect=matcha.x.select_video
+        ) as spy:
+            await handle_twitter_links(self.update, self.context)
+
+        spy.assert_called_once()
+        self.assertEqual(
+            self.context.bot.send_video.call_args.kwargs["video"],
+            "https://video.twimg.com/vid/avc1/720x1280/safe.mp4?tag=29",
+        )
+
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
+    async def test_article_media_extraction_delegates_to_matcha(self, mock_get):
+        self.update.message.text = "https://x.com/writer/status/999"
+        mock_response = MagicMock(spec=httpx2.Response)
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "code": 200,
+            "tweet": {
+                "text": "https://x.com/i/article/123",
+                "url": "https://x.com/writer/status/999",
+                "author": {"screen_name": "writer"},
+                "media": None,
+                "article": {
+                    "title": "A visual article",
+                    "preview_text": "A short fallback.",
+                    "cover_media": {
+                        "media_info": {
+                            "original_img_url": "https://pbs.twimg.com/cover.jpg"
+                        }
+                    },
+                    "media_entities": [
+                        {
+                            "type": "apiimage",
+                            "media_info": {
+                                "original_img_url": "https://pbs.twimg.com/1.jpg"
+                            },
+                        }
+                    ],
+                },
+            },
+        }
+        mock_get.return_value = mock_response
+
+        with patch.object(
+            matcha.x,
+            "extract_article_media",
+            side_effect=matcha.x.extract_article_media,
+        ) as spy:
+            await handle_twitter_links(self.update, self.context)
+
+        spy.assert_called()  # cover and inline extraction each consult matcha
+        self.assertEqual(spy.call_count, 2)
+        media_group = self.context.bot.send_media_group.call_args.kwargs["media"]
+        self.assertEqual(
+            [item.media for item in media_group],
+            ["https://pbs.twimg.com/cover.jpg", "https://pbs.twimg.com/1.jpg"],
+        )
+
+    @patch("daphne.twitter.httpx2.AsyncClient.get")
     async def test_handle_vxtwitter_fallback_on_fxtwitter_404(self, mock_get):
         self.update.message.text = "https://x.com/teranekos/status/2132090779804037403"
 
         fx_response = MagicMock(spec=httpx2.Response)
         fx_response.status_code = 404
+        fx_response.headers = {}
         fx_response.json.return_value = {
             "code": 404,
             "message": "NOT_FOUND",
@@ -920,6 +1030,7 @@ class TestTwitterHandler(unittest.IsolatedAsyncioTestCase):
         # API returns 404
         mock_response = MagicMock(spec=httpx2.Response)
         mock_response.status_code = 404
+        mock_response.headers = {}
         mock_get.return_value = mock_response
 
         await handle_twitter_links(self.update, self.context)
@@ -1048,6 +1159,7 @@ class TestTwitterFailureReply(unittest.IsolatedAsyncioTestCase):
 
         response = MagicMock(spec=httpx2.Response)
         response.status_code = 404
+        response.headers = {}
         with (
             patch(
                 "daphne.twitter.httpx2.AsyncClient.get",
