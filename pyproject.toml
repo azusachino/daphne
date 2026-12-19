@@ -7,7 +7,7 @@ dependencies = [
     "aiogram>=3.34.0",
     "gallery-dl>=1.32.21",
     "httpx2>=2.17.1",
-    "matcha>=0.4.0",
+    "matcha>=0.5.0",
     "parth-dl>=1.2.1",
 ]
 
@@ -22,7 +22,7 @@ packages = ["daphne"]
 package = true
 
 [tool.uv.sources]
-matcha = { git = "https://github.com/azusachino/matcha.git", tag = "v0.4.0" }
+matcha = { git = "https://github.com/azusachino/matcha.git", tag = "v0.5.0" }
 
 # Present so ruff's upward config discovery stops here instead of picking up
 # a parent checkout's pyproject.toml (e.g. when this repo is vendored inside

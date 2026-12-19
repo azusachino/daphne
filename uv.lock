@@ -309,7 +309,7 @@ requires-dist = [
     { name = "aiogram", specifier = ">=3.34.0" },
     { name = "gallery-dl", specifier = ">=1.32.21" },
     { name = "httpx2", specifier = ">=2.17.1" },
-    { name = "matcha", git = "https://github.com/azusachino/matcha.git?tag=v0.4.0" },
+    { name = "matcha", git = "https://github.com/azusachino/matcha.git?tag=v0.5.0" },
     { name = "parth-dl", specifier = ">=1.2.1" },
 ]
 
@@ -436,8 +436,8 @@ wheels = [
 
 [[package]]
 name = "matcha"
-version = "0.4.0"
-source = { git = "https://github.com/azusachino/matcha.git?tag=v0.4.0#ce48c5df6e57d3b430c97112f4afcb7c8ecc26fc" }
+version = "0.5.0"
+source = { git = "https://github.com/azusachino/matcha.git?tag=v0.5.0#03a3d6f1af61e2ae7292785951f1dca3d4c5d035" }
 
 [[package]]
 name = "multidict"
